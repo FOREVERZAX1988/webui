@@ -418,6 +418,8 @@ PANELS: list[dict[str, Any]] = [
       {"type": "bool", "param": "CarrotNavCruiseSpeedEnabled", "label": "Navigation Cruise Speed", "default": True,
        "visible_if": {"param": "CarrotEnabled", "eq": "1"},
        "desc": "Use navigation desired speed to limit cruise set speed."},
+      {"type": "bool", "param": "NavLaneGuideEnabled", "label": "Show Lane Guidance",
+       "desc": "Display the per-lane turn arrow band below the navigation card while navigation is active."},
       {"type": "int", "param": "HapticFeedbackWhenSpeedCamera", "label": "Haptic Feedback (Speed Camera)", "default": 0,
        "min": 0, "max": 2, "step": 1,
        "visible_if": {"param": "CarrotEnabled", "eq": "1"},
