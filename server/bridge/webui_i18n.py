@@ -1916,7 +1916,7 @@ _WEBUI_STRINGS: dict[str, dict[str, str]] = {
     "Adjust the My Driving Mode setting.": "调整 My Driving Mode 设置。",
     "Adjust the My Driving Mode Auto setting.": "调整 My Driving Mode Auto 设置。",
     "Adjust the Show Debug Log setting.": "调整 Show Debug Log 设置。",
-    "BYD BSD Type 2": "BYD 盲区检测 Type 2",
+    "BYD BSD Type 2": "BYD 盲区检测方案 2",
     "Use the second blind-spot detection variant on BYD platforms.": "在 BYD 平台使用第二种盲区检测变体。",
     "BYD Lateral Signal Lines": "BYD 横向信号线",
     "Use signal-line based lateral state on BYD platforms.": "在 BYD 平台使用基于信号线的横向状态。",
