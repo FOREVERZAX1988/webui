@@ -1,4 +1,5 @@
-"""Declarative settings panels mirroring sunnypilot BIG UI (15 panels)."""
+"""Declarative settings panels mirroring sunnypilot BIG UI (20 top-level panels;
+40 definitions incl. subpanels)."""
 
 from __future__ import annotations
 
@@ -17,10 +18,11 @@ from typing import Any
 #     (torque override, lagd, camera offset, longitudinal MPC tuning, lane change)
 #   - CarrotPilot has no equivalent at all
 CARROT_TUNING_UNAVAILABLE: frozenset[str] = frozenset({
-  # Cluster Map / Cluster HUD: exposed as the first step of porting CarrotPilot's
-  # external-cluster subsystem. ClusterNaviMap* is already read by carrot_navi's
-  # ClusterNaviMapParamReader; ClusterHud* drive the not-yet-ported renderer but are
-  # deliberately un-hidden so the settings surface is complete and the values persist.
+  # Cluster Map / Cluster HUD: only part of CarrotPilot's external-cluster
+  # subsystem was ported. ClusterNaviMap* is already read by carrot_navi's
+  # ClusterNaviMapParamReader; the CruiseMaxVals* cluster-HUD tiers drive a
+  # renderer that was never ported, so they are hidden below (no code reads them).
+  # They stay registered so profile/backup/restore keeps working.
   "CruiseMaxVals6",
   "CruiseMaxVals5",
   "CruiseMaxVals4",
@@ -406,6 +408,14 @@ PANELS: list[dict[str, Any]] = [
        "min": 0, "max": 2, "step": 1,
        "visible_if": {"param": "CarrotEnabled", "eq": "1"},
        "desc": "Steering-wheel nudge when carrot decelerates for a speed camera. 0=off, 1/2 = lane-warning styles."},
+      {"type": "int", "param": "CarrotPanelSide", "label": "Carrot Panel Side", "default": 0,
+       "min": 0, "max": 1, "step": 1,
+       "visible_if": {"param": "CarrotEnabled", "eq": "1"},
+       "desc": "Which screen edge the Carrot navigation HUD card is drawn on. 0=left, 1=right."},
+      {"type": "int", "param": "CarrotPanelOpacity", "label": "Carrot Panel Opacity", "default": 100,
+       "min": 10, "max": 100, "step": 1,
+       "visible_if": {"param": "CarrotEnabled", "eq": "1"},
+       "desc": "Opacity of the Carrot navigation HUD card, in percent (10-100). Lower values let the road image show through."},
       {"type": "separator", "visible_if": {"param": "CarrotEnabled", "eq": "1"}},
       {"type": "custom", "custom": "carrot_navi_debug", "label": "Carrot Navi Debug",
        "visible_if": {"param": "CarrotEnabled", "eq": "1"},
@@ -2342,4 +2352,4 @@ def panel_param_keys(panel_id: str) -> list[str]:
     return []
   keys: list[str] = []
   _collect_widget_keys(panel.get("widgets", []), keys)
-  return sorted(set(keys))
+  return sorted(set(keys))

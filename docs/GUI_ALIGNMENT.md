@@ -86,7 +86,7 @@
 |------|------|------|
 | **行车 HUD** | ~98% | ~90% |
 | **离路 Home + 侧栏** | ~92% | ~84% |
-| **设置 16 面板** | ~95% | ~87% |
+| **设置 20 面板** | ~95% | ~87% |
 | **全产品** | **~95%** | **~88%** |
 
 ---
@@ -468,6 +468,7 @@ python3.12 -m webui.webuid
 
 | 日期 | 内容 |
 |------|------|
+| 2026-12-01 | 盘点缺口修正：Navigation 面板补 `CarrotPanelSide`/`CarrotPanelOpacity` 两控件（CarrotEnabled 门控，WebUI 超集）；面板数记载统一为 20 顶层（40 含子面板）；修正 `CARROT_TUNING_UNAVAILABLE` 中 CruiseMaxVals* 的自相矛盾注释 |
 | 2026-09-06 | **v80**：i18n 全量闭环 — `hud_carrot_nav` 15 标签接入 tr()，`webui_i18n.py` en/zh-CHS 词条，全仓 CJK 扫描清零；销掉 v52 时代"侧栏/dev 仍有中文"的过时记载 |
 | 2026-09-06 | **v79**：Carrot 导航 HUD（面板 + 边缘车道条）全量对齐 `amap_lane_indicators.py`；订阅 `carrotManSP`；Navigation 面板补 `CarrotPanelSide/Opacity`；Dev 预设 `carrot_nav`；修复 5d1667c 引起的 `routes/__init__.py` 启动崩溃 |
 | 2026-08-14 | **v77**：WebGL path/lead 光晕、OSM 全量离线、侧栏 Wi-Fi 图标、扭矩 rAF、Dev 预设 |
