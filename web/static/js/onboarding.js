@@ -45,7 +45,8 @@ function syncOnboardingI18n() {
     ["onboarding-sunnylink-back", "Back"],
     ["onboarding-sunnylink-disable-confirm", "Disable"],
     ["onboarding-training-skip", "Skip"],
-    ["onboarding-training-next", "Next"],
+    ["onboarding-training-back", "Back"],
+    ["onboarding-training-restart", "Restart"],
     ["onboarding-decline-back", "Back"],
     ["onboarding-uninstall", "Decline, uninstall sunnypilot"],
   ];
@@ -120,7 +121,13 @@ function showOnboardingStep(phase) {
     showSunnylinkOnboardingStep(0);
   }
   if (phase === "training") {
+    // Replays always start at step 1, matching BIG UI TrainingGuide._restart.
+    // bindTrainingNav() is one-shot (event listeners), so reset here on every
+    // entry, not inside it.
+    trainingStep = 0;
+    recordFrontChoice = null;
     bindTrainingNav();
+    renderTrainingStep();
   }
 }
 
@@ -262,10 +269,6 @@ function bindTrainingNav() {
   document.getElementById("onboarding-training-skip")?.addEventListener("click", async () => {
     await finishTraining();
   });
-
-  trainingStep = 0;
-  recordFrontChoice = null;
-  renderTrainingStep();
 }
 
 async function afterOnboardingStep(res) {

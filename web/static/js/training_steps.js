@@ -24,7 +24,7 @@ export const TRAINING_STEPS = [
   },
   // 1 — What is openpilot? (SectionStep 1)
   {
-    kind: "section", badge: "1", icon: `${ASSET}/icon_1.png`,
+    kind: "section", badge: "1",
     title: "What is openpilot?",
     body: [
       "openpilot is an advanced driver assistance system.",
@@ -70,7 +70,7 @@ export const TRAINING_STEPS = [
   },
   // 5 — How to engage and control (SectionStep 2)
   {
-    kind: "section", badge: "2", icon: `${ASSET}/icon_2.png`,
+    kind: "section", badge: "2",
     title: "How to engage and control openpilot",
     body: [
       "openpilot is controlled using your car's cruise control inputs.",
@@ -138,7 +138,7 @@ export const TRAINING_STEPS = [
   },
   // 11 — How to change lanes (SectionStep 3)
   {
-    kind: "section", badge: "3", icon: `${ASSET}/icon_3.png`,
+    kind: "section", badge: "3",
     title: "How to change lanes with openpilot",
     body: [
       "If you are traveling above 20 mph (32 km/h), openpilot can perform a lane change.",
@@ -161,7 +161,7 @@ export const TRAINING_STEPS = [
   },
   // 13 — How to disengage (SectionStep 4)
   {
-    kind: "section", badge: "4", icon: `${ASSET}/icon_4.png`,
+    kind: "section", badge: "4",
     title: "How to disengage openpilot",
     body: [
       "When you encounter a potentially unsafe situation or need to exit a highway, disengage openpilot by pressing the brake pedal.",

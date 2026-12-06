@@ -85,6 +85,7 @@ const LOCAL_FALLBACKS = {
     "Use the TJA button on Mazda steering wheels to toggle MADS.": "Use the TJA button on Mazda steering wheels to toggle MADS.",
   },
   "zh-CHS": {
+    "Skip": "跳过",
     "Next": "下一步",
     "Projected": "投射",
     "Advisory": "建议值",
@@ -1065,6 +1066,7 @@ const LOCAL_FALLBACKS = {
     "Failed to load trips": "加载行程数据失败",
   },
   "zh-CHT": {
+    "Skip": "略過",
     "Next": "下一步",
     "Projected": "投射",
     "Advisory": "建議值",
