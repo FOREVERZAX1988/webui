@@ -48,6 +48,24 @@ def _cpu_temp_c(ds) -> int | None:
     return None
 
 
+def _cpu_usage_percent(ds) -> int | None:
+  """Average per-core usage, same aggregate as BIG UI's sidebar.
+
+  BIG UI skips offline cores (reported as < 0) and rounds the mean of the
+  remaining cores. Taking max() here made webui show one busy core instead
+  of the whole-SoC figure BIG UI displays.
+  """
+  if not hasattr(ds, "cpuUsagePercent"):
+    return None
+  try:
+    cores = [v for v in ds.cpuUsagePercent if v >= 0]
+  except TypeError:
+    return None
+  if not cores:
+    return None
+  return round(sum(cores) / len(cores))
+
+
 PING_TIMEOUT_NS = 80_000_000_000
 
 
@@ -1087,7 +1105,7 @@ def build_state_from_sm(sm) -> dict[str, Any]:
       "cpu_temp": _cpu_temp_c(ds),
       "memory_usage_percent": int(ds.memoryUsagePercent) if hasattr(ds, "memoryUsagePercent") else None,
       "gpu_usage_percent": int(ds.gpuUsagePercent) if hasattr(ds, "gpuUsagePercent") else None,
-      "cpu_usage_percent": max(int(v) for v in ds.cpuUsagePercent) if hasattr(ds, "cpuUsagePercent") and len(ds.cpuUsagePercent) else None,
+      "cpu_usage_percent": _cpu_usage_percent(ds),
       "livestream_encoder_lagging": _livestream_encoder_lagging(),
       "free_space_percent": round(float(ds.freeSpacePercent)) if hasattr(ds, "freeSpacePercent") and ds.freeSpacePercent == ds.freeSpacePercent else None,
       "power_draw_w": round(float(ds.powerDrawW), 1) if hasattr(ds, "powerDrawW") and ds.powerDrawW == ds.powerDrawW else None,

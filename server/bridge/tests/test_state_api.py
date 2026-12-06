@@ -1,8 +1,8 @@
-"""Tests for state_api._road_model (road-lite scene data)."""
+"""Tests for state_api helpers (road-lite scene data, device metrics)."""
 
 from types import SimpleNamespace
 
-from webui.server.bridge.state_api import _road_model, _carrot_lane_blocked
+from webui.server.bridge.state_api import _cpu_usage_percent, _road_model, _carrot_lane_blocked
 
 
 def _line(xs, ys):
@@ -103,3 +103,19 @@ def test_carrot_lane_blocked_returns_false_when_invalid():
 def test_carrot_lane_blocked_returns_false_when_service_dead():
   sm = _FakeSM({"carStateSP": False})
   assert _carrot_lane_blocked(sm) == (False, False)
+
+
+def test_cpu_usage_percent_averages_cores_like_big_ui():
+  # One busy core at 43% across four cores -> 11%, not 43%.
+  ds = SimpleNamespace(cpuUsagePercent=[43.0, 0.0, 0.0, 0.0])
+  assert _cpu_usage_percent(ds) == 11
+
+
+def test_cpu_usage_percent_skips_offline_cores():
+  ds = SimpleNamespace(cpuUsagePercent=[-1.0, 20.0, 20.0])
+  assert _cpu_usage_percent(ds) == 20
+
+
+def test_cpu_usage_percent_missing_or_all_offline_is_none():
+  assert _cpu_usage_percent(SimpleNamespace()) is None
+  assert _cpu_usage_percent(SimpleNamespace(cpuUsagePercent=[-1.0, -1.0])) is None
