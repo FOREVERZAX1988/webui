@@ -1325,7 +1325,10 @@ html.opui-portrait-host .opui-modal-scroll {
 .opui-onboarding { max-width: min(92vw, 1200px); width: 100%; padding: 24px; }
 .opui-onboarding-title { font-size: 42px; margin: 0 0 16px; }
 .opui-onboarding-desc { font-size: 22px; line-height: 1.45; margin-bottom: 24px; color: #ccc; }
-.opui-onboarding-training-img { width: 100%; max-height: 60vh; object-fit: contain; background: #111; border-radius: 12px; }
+.opui-onboarding-desc p { margin: 0 0 10px; }
+.opui-onboarding-prompt { color: #37a395; font-weight: 600; }
+.opui-onboarding-actions { display: flex; gap: 12px; margin-left: auto; }
+.opui-onboarding-training-img { width: 100%; max-height: 60vh; object-fit: contain; background: #111; border-radius: 12px; cursor: pointer; }
 .opui-onboarding-progress { height: 8px; background: #333; border-radius: 4px; margin: 16px 0; overflow: hidden; }
 .opui-onboarding-progress > div { height: 100%; background: #465bea; width: 0; transition: width 0.2s; }
 

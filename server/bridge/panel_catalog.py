@@ -200,7 +200,7 @@ PANELS: list[dict[str, Any]] = [
        "layout": "stacked", "capability": "longitudinal",
        "icon": "selfdrive/assets/icons/speed_limit.png",
        "buttons": ["Aggressive", "Standard", "Relaxed"],
-       "desc": "Standard is recommended. In aggressive mode, sunnypilot will follow lead cars closer and be more aggressive with the gas and brake. In relaxed mode sunnypilot will stay further away from lead cars. On supported cars, you can cycle through these personalities with your steering wheel distance button."},
+       "desc": "In aggressive mode, sunnypilot will follow lead cars closer and more confidently accelerate towards the max speed. Relaxed lets the driving model decide your speed, regardless of max speed. Relaxed is recommended. On supported cars, you can cycle through these personalities with your steering wheel distance button."},
       {"type": "bool", "param": "AccelPersonalityEnabled", "label": "Enable Accel Controller",
        "layout": "stacked", "capability": "longitudinal", "icon": "selfdrive/assets/icons/speed_limit.png",
        "desc": "Lets you choose how sunnypilot starts, catches up, and settles at the cruise speed. Emergency braking and stopping are unchanged."},
@@ -2095,6 +2095,12 @@ SUBPANELS: dict[str, dict[str, Any]] = {
        "desc": "Set a timer to delay the auto lane change operation when the blinker is used. "
                "No nudge on the steering wheel is required to auto lane change if a timer is set. Default is Nudge. "
                "Please use caution when using this feature. Only use the blinker when traffic and road conditions permit."},
+      # zoompilot: an auto (nudgeless) setting drops back to nudge below this speed.
+      # Mirrors big UI lane_change_settings.py option_item_sp with Switch(NUDGE_UNDER_PARAM).
+      {"type": "option", "param": "AutoLaneChangeNudgeUnderSpeed", "label": "Nudge Under",
+       "min": 20, "max": 130, "step": 5, "label_format": "nudge_under_speed", "layout": "inline",
+       "desc": "Below this speed, push the wheel to change lanes. Above it, the car changes lanes by itself. Off: no push needed at any speed.",
+       "switch": {"param": "AutoLaneChangeNudgeUnder", "off_label": "Off"}},
       {"type": "separator"},
       {"type": "bool", "param": "AutoLaneChangeBsmDelay", "label": "Auto Lane Change: Delay with Blind Spot",
        "desc": "Toggle to enable a delay timer for seamless lane changes when blind spot monitoring (BSM) "

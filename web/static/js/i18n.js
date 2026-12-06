@@ -85,6 +85,7 @@ const LOCAL_FALLBACKS = {
     "Use the TJA button on Mazda steering wheels to toggle MADS.": "Use the TJA button on Mazda steering wheels to toggle MADS.",
   },
   "zh-CHS": {
+    "Next": "下一步",
     "Projected": "投射",
     "Advisory": "建议值",
     "Typical": "通常",
@@ -821,7 +822,7 @@ const LOCAL_FALLBACKS = {
     "Speed Source PCM": "车速来源 PCM",
     "Speedometer: Always Display True Speed": "车速表：始终显示真实车速",
     "Speedometer: Hide from Onroad Screen": "车速表：在行驶画面中隐藏",
-    "Standard is recommended. In aggressive mode, sunnypilot will follow lead cars closer and be more aggressive with the gas and brake. In relaxed mode sunnypilot will stay further away from lead cars. On supported cars, you can cycle through these personalities with your steering wheel distance button.": "建议使用标准模式。激进模式下，sunnypilot 会跟随前车更近，加减速更激进。舒适模式下，sunnypilot 会与前车保持更远距离。在支持的车型上，可通过方向盘距离按钮切换个性模式。",
+    "In aggressive mode, sunnypilot will follow lead cars closer and more confidently accelerate towards the max speed. Relaxed lets the driving model decide your speed, regardless of max speed. Relaxed is recommended. On supported cars, you can cycle through these personalities with your steering wheel distance button.": "激进模式下，sunnypilot 会更贴近前车，并更有信心地加速至最高速度。放松模式下，驾驶模型将自行决定车速，不受最高速度限制，推荐使用放松模式。在支持的车型上，可通过方向盘车距按钮循环切换驾驶风格。",
     "Start IMU Calibration": "开始 IMU 校准",
     "Steer Actuator Delay": "转向执行器延迟",
     "Steer Delta Down": "转向变化率下限",
@@ -1064,6 +1065,7 @@ const LOCAL_FALLBACKS = {
     "Failed to load trips": "加载行程数据失败",
   },
   "zh-CHT": {
+    "Next": "下一步",
     "Projected": "投射",
     "Advisory": "建議值",
     "Typical": "通常",
@@ -1811,7 +1813,7 @@ const LOCAL_FALLBACKS = {
     "Speed Source PCM": "車速來源 PCM",
     "Speedometer: Always Display True Speed": "車速表：始終顯示真實車速",
     "Speedometer: Hide from Onroad Screen": "車速表：在行駛畫面中隱藏",
-    "Standard is recommended. In aggressive mode, sunnypilot will follow lead cars closer and be more aggressive with the gas and brake. In relaxed mode sunnypilot will stay further away from lead cars. On supported cars, you can cycle through these personalities with your steering wheel distance button.": "建議使用標準模式。激進模式下，sunnypilot 會跟隨前車更近，加減速更激進。舒適模式下，sunnypilot 會與前車保持更遠距離。在支援的車型上，可透過方向盤距離按鈕切換個性模式。",
+    "In aggressive mode, sunnypilot will follow lead cars closer and more confidently accelerate towards the max speed. Relaxed lets the driving model decide your speed, regardless of max speed. Relaxed is recommended. On supported cars, you can cycle through these personalities with your steering wheel distance button.": "激進模式下，sunnypilot 會更貼近前車，並更有信心地加速至最高速度。放鬆模式下，駕駛模型將自行決定車速，不受最高速度限制，推薦使用放鬆模式。在支援的車型上，可透過方向盤車距按鈕循環切換駕駛風格。",
     "Start IMU Calibration": "開始 IMU 校準",
     "Steer Actuator Delay": "轉向執行器延遲",
     "Steer Delta Down": "轉向變化率下限",

@@ -343,7 +343,7 @@ function formatOptionLabel(w, rawVal, panelData = panelDataRef) {
   }
   if (fmt === "torque_lat_accel") return `${(val / 100).toFixed(2)} m/s²`;
   if (fmt === "torque_friction") return `${(val / 100).toFixed(2)}`;
-  if (fmt === "blinker_min_speed") {
+  if (fmt === "blinker_min_speed" || fmt === "nudge_under_speed") {
     return `${val} ${globalState.is_metric ? t("km/h") : t("mph")}`;
   }
   if (fmt === "blinker_delay") return `${val} ${t("s")}`;
@@ -4414,7 +4414,9 @@ function acceleratorStatusText(accel) {
   if (key === "accelerator_connected") {
     return t("Jetlink connected: {transport}.").replace("{transport}", accel.status.transport || "USB");
   }
-  if (key === "accelerator_wifi") return t("Join the device's hotspot and open Jetlink there.");
+  if (key === "accelerator_wifi") {
+    return t("Jetlink over {}, set over SSH.").replace("{}", accel.status.transport || "Wi-Fi");
+  }
   if (key === "port_empty") return t("Nothing on the USB port.");
   if (key === "port_device") return t("A device is on the USB port.");
   return "";
@@ -4438,7 +4440,7 @@ function buildAcceleratorRow(m) {
 
   const group = document.createElement("div");
   group.className = "opui-multi-btn-group";
-  for (const mode of accel.modes || ["off", "usb", "ios", "wifi"]) {
+  for (const mode of accel.modes || ["off", "usb", "ios"]) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.textContent = t(ACCELERATOR_MODE_LABELS[mode] || mode);

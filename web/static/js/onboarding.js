@@ -1,10 +1,8 @@
 /** Offroad onboarding — terms, sunnylink consent, training. */
 
-import { tr } from "./i18n.js?v=3";
+import { tr } from "./i18n.js?v=4";
 import { apiGet, apiPut } from "./api.js";
-import { showConfirm } from "./components.js";
-
-const TRAINING_STEPS = 18;
+import { TRAINING_STEPS } from "./training_steps.js";
 
 let bound = false;
 let sunnylinkWarnStep = false;
@@ -126,47 +124,148 @@ function showOnboardingStep(phase) {
   }
 }
 
+// Mirrors BIG UI training_guide.py: interactive 19-step guide. The driver-camera
+// data-sharing choice is made inline at the "Improve Driver Monitoring" step
+// (step 9), matching the native Yes/No buttons, instead of a post-hoc prompt.
+let trainingStep = 0;
+let recordFrontChoice = null;
+
 async function finishTraining() {
+  // Honour the inline Yes/No choice when the user made one, else keep the
+  // current param untouched (skip path).
+  if (recordFrontChoice !== null) {
+    await apiPut("/api/opui/params/RecordFront", {
+      value: recordFrontChoice ? "1" : "0",
+      needs_cycle: true,
+    });
+  }
   await apiPut("/api/opui/onboarding/complete", { phase: "training" });
   document.getElementById("onboarding-dialog")?.close();
-  const enable = await showConfirm({
-    message: tr("Upload driver camera data to improve driver monitoring? You can change this later in Toggles."),
-    confirmText: tr("Enable"),
-    cancelText: tr("Not now"),
-  });
-  if (enable) {
-    await apiPut("/api/opui/params/RecordFront", { value: "1", needs_cycle: true });
+}
+
+function assetUrl(path) {
+  return `/api/opui/assets/${String(path).replace(/^\/+/, "")}`;
+}
+
+function renderTrainingStep() {
+  const data = TRAINING_STEPS[trainingStep];
+  if (!data) return;
+
+  const img = document.getElementById("onboarding-training-img");
+  const bar = document.getElementById("onboarding-training-progress");
+  const stepEl = document.getElementById("onboarding-training-step");
+  const titleEl = document.getElementById("onboarding-training-title");
+  const bodyEl = document.getElementById("onboarding-training-body");
+  const copyEl = document.getElementById("onboarding-training-copy");
+  const actions = document.getElementById("onboarding-training-actions");
+  const backBtn = document.getElementById("onboarding-training-back");
+  const restartBtn = document.getElementById("onboarding-training-restart");
+  const skipBtn = document.getElementById("onboarding-training-skip");
+
+  // image: hero uses its background, section/checklist use an icon (hide image),
+  // photo/record show the photo.
+  if (img) {
+    if (data.photo) {
+      img.src = assetUrl(data.photo);
+      img.hidden = false;
+    } else if (data.icon) {
+      img.src = assetUrl(data.icon);
+      img.hidden = false;
+    } else {
+      img.hidden = true;
+    }
+  }
+  if (titleEl) titleEl.textContent = tr(data.title);
+  if (bodyEl) {
+    bodyEl.replaceChildren();
+    const lines = data.items || data.body || [];
+    for (const line of lines) {
+      const p = document.createElement("p");
+      p.textContent = tr(line);
+      bodyEl.appendChild(p);
+    }
+    if (data.prompt) {
+      const p = document.createElement("p");
+      p.className = "opui-onboarding-prompt";
+      p.textContent = tr(data.prompt);
+      bodyEl.appendChild(p);
+    }
+  }
+  if (copyEl) copyEl.hidden = data.kind === "hero";
+  if (bar) bar.style.width = `${Math.round((trainingStep / (TRAINING_STEPS.length - 1)) * 100)}%`;
+  if (stepEl) stepEl.textContent = `${trainingStep + 1} / ${TRAINING_STEPS.length}`;
+  if (backBtn) backBtn.hidden = trainingStep === 0;
+  if (skipBtn) skipBtn.hidden = trainingStep === TRAINING_STEPS.length - 1;
+  if (restartBtn) restartBtn.hidden = data.kind !== "hero" || data.buttons?.every((b) => b.action !== "restart");
+
+  if (actions) {
+    actions.replaceChildren();
+    for (const btn of data.buttons || []) {
+      if (btn.action === "restart") continue;  // dedicated Restart button
+      const el = document.createElement("button");
+      el.type = "button";
+      el.className = "opui-btn opui-btn--primary";
+      el.textContent = tr(btn.label);
+      el.addEventListener("click", () => onTrainingAction(btn.action));
+      actions.appendChild(el);
+    }
+  }
+}
+
+async function onTrainingAction(action) {
+  if (action === "next") {
+    if (trainingStep < TRAINING_STEPS.length - 1) {
+      trainingStep += 1;
+      renderTrainingStep();
+    }
+    return;
+  }
+  if (action === "record_yes" || action === "record_no") {
+    recordFrontChoice = action === "record_yes";
+    if (trainingStep < TRAINING_STEPS.length - 1) {
+      trainingStep += 1;
+      renderTrainingStep();
+    }
+    return;
+  }
+  if (action === "restart") {
+    trainingStep = 0;
+    recordFrontChoice = null;
+    renderTrainingStep();
+    return;
+  }
+  if (action === "finish") {
+    await finishTraining();
   }
 }
 
 function bindTrainingNav() {
+  const region = document.getElementById("onboarding-training");
   const img = document.getElementById("onboarding-training-img");
-  const bar = document.getElementById("onboarding-training-progress");
-  const stepEl = document.getElementById("onboarding-training-step");
-  if (!img || img.dataset.bound) return;
-  img.dataset.bound = "1";
+  if (!region || !img || region.dataset.bound) return;
+  region.dataset.bound = "1";
 
-  let step = 0;
-  const sync = () => {
-    const n = step + 1;
-    img.src = `/api/opui/assets/selfdrive/assets/training/step${n}.png`;
-    if (bar) bar.style.width = `${Math.round((step / (TRAINING_STEPS - 1)) * 100)}%`;
-    if (stepEl) stepEl.textContent = `${n} / ${TRAINING_STEPS}`;
-  };
-  sync();
-
-  document.getElementById("onboarding-training-next")?.addEventListener("click", async () => {
-    if (step < TRAINING_STEPS - 1) {
-      step += 1;
-      sync();
-      return;
-    }
-    await finishTraining();
+  // A tap on the photo advances (Big UI's tap targets: path/SET/driver/alert/
+  // max-speed/wheel/pedal). The explicit button row covers all steps too.
+  img.addEventListener("click", () => {
+    const data = TRAINING_STEPS[trainingStep];
+    if (data && (data.kind === "photo" || data.kind === "hero")) onTrainingAction("next");
   });
 
+  document.getElementById("onboarding-training-back")?.addEventListener("click", () => {
+    if (trainingStep > 0) {
+      trainingStep -= 1;
+      renderTrainingStep();
+    }
+  });
+  document.getElementById("onboarding-training-restart")?.addEventListener("click", () => onTrainingAction("restart"));
   document.getElementById("onboarding-training-skip")?.addEventListener("click", async () => {
     await finishTraining();
   });
+
+  trainingStep = 0;
+  recordFrontChoice = null;
+  renderTrainingStep();
 }
 
 async function afterOnboardingStep(res) {

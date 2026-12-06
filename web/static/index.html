@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>openpilot</title>
   <link rel="icon" href="/static/favicon.svg?v=2" type="image/svg+xml" />
-  <link rel="stylesheet" href="/static/css/opui.css?v=141" />
+  <link rel="stylesheet" href="/static/css/opui.css?v=142" />
 </head>
 <body>
   <div id="bootstrap-banner" class="opui-bootstrap-banner" hidden></div>
@@ -307,12 +307,18 @@
         </div>
       </div>
       <div id="onboarding-training" hidden>
+        <div id="onboarding-training-copy">
+          <h2 id="onboarding-training-title" class="opui-onboarding-title"></h2>
+          <div id="onboarding-training-body" class="opui-onboarding-desc"></div>
+        </div>
         <img id="onboarding-training-img" class="opui-onboarding-training-img" alt="" />
         <div class="opui-onboarding-progress"><div id="onboarding-training-progress"></div></div>
         <p id="onboarding-training-step" class="opui-muted"></p>
         <div class="opui-dialog-actions">
+          <button type="button" id="onboarding-training-back" class="opui-btn" hidden>Back</button>
           <button type="button" id="onboarding-training-skip" class="opui-btn">Skip</button>
-          <button type="button" id="onboarding-training-next" class="opui-btn opui-btn--primary">Next</button>
+          <button type="button" id="onboarding-training-restart" class="opui-btn" hidden>Restart</button>
+          <div id="onboarding-training-actions" class="opui-onboarding-actions"></div>
         </div>
       </div>
       <div id="onboarding-decline" hidden>
@@ -364,6 +370,6 @@
     <label class="opui-dev-row"><span id="dev-label-speed">Speed</span> <input type="range" id="dev-speed" min="0" max="150" value="72" /> <span id="dev-speed-val">72</span></label>
     </div>
   </aside>
-  <script type="module" src="/static/js/app.js?v=137"></script>
+  <script type="module" src="/static/js/app.js?v=138"></script>
 </body>
 </html>

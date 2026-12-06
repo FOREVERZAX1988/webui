@@ -239,8 +239,9 @@ def _accelerator_status_text(s: Any) -> dict[str, Any]:
   if s.present:
     return {"key": "accelerator_connected", "transport": s.transport}
   if getattr(s, "mode", None) == "wifi":
-    # nothing on the port to report: the link is the hotspot the comma joined
-    return {"key": "accelerator_wifi"}
+    # nothing on the port to report: the link is the hotspot the comma joined.
+    # BIG UI says "Jetlink over {}, set over SSH." — carry the transport for it.
+    return {"key": "accelerator_wifi", "transport": getattr(s, "transport", None) or "Wi-Fi"}
   if s.port is None:
     return {"key": ""}
   return {"key": "port_empty" if s.port == "empty" else "port_device"}
@@ -248,7 +249,10 @@ def _accelerator_status_text(s: Any) -> dict[str, Any]:
 
 def _accelerator_state(p: Any, chestnut_present: bool | None = None) -> dict[str, Any]:
   adapter = _adapter()
-  modes = list(adapter.MODES) if adapter is not None else ["off", "usb", "ios", "wifi"]
+  # BIG GUI offers only PANEL_MODES (off/usb/ios); wifi is configured over SSH
+  # and is not a selectable panel option. Fall back to the same three modes.
+  modes = (list(adapter.PANEL_MODES) if getattr(adapter, "PANEL_MODES", None)
+           else list(adapter.MODES)[:3]) if adapter is not None else ["off", "usb", "ios"]
   link_param = str(adapter.KEYS.link) if adapter is not None else "JetlinkLink"
 
   mode = _accelerator_mode(p, modes, link_param)
