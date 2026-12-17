@@ -163,9 +163,12 @@ def run_action(action: str, payload: dict[str, Any] | None = None) -> dict[str, 
       # toggle this can never re-enable anything, so modal-close and the
       # device-panel button can both fire it safely.
       kind = str(payload.get("kind", "road"))
+      # Reset ONLY the preview params. IsLiveStreaming is shared with sunnylink
+      # remote streaming (athenad.py sets it when a remote session starts) --
+      # clearing it here would kill a live remote stream mid-session. webrtcd
+      # reclaims itself via its own idle teardown (300 s) instead.
       p.put_bool("IsDriverViewEnabled", False, block=True)
       p.put_bool("IsOnroadPreview", False, block=True)
-      p.put_bool("IsLiveStreaming", False, block=True)
       return {"ok": True, "action": action, "kind": kind}
 
     if action in ("driver_view_enable", "driver_view_disable"):
