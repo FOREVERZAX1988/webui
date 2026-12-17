@@ -19,6 +19,41 @@ from typing import Any
 
 # key -> (kind, default). kind: "bool" | "int" | "float" | "str"
 CARROT_TUNING_DEFAULTS: dict[str, tuple[str, Any]] = {
+  # Carrot tuning params that shipped in openpilot/sunnypilot/carrot/config.py
+  # but were never mirrored into the webui tuning table: the panel could not
+  # show or change them even though shipped code reads every one of them
+  # (carrot/config.py, selfdrive/controls/controlsd.py, selfdrived.py).
+  # Values and types mirror carrot/config.py.
+  "TrafficFollow": ("float", 0.75),
+  "RelaxedFollow": ("float", 1.6),
+  "TrafficJerkAcceleration": ("float", 100.0),
+  "RelaxedJerkAcceleration": ("float", 100.0),
+  "CarrotCruiseCoastingPercent": ("int", 10),
+  "CarrotCruiseCoastingEnabled": ("bool", 0),
+  "CarrotCruiseAccelEnabled": ("bool", 0),
+  "CarrotBrakingGapEnabled": ("bool", 0),
+  "CarrotCutinAlertEnabled": ("bool", 0),
+  "CarrotCutinPredecelEnabled": ("bool", 0),
+  "CarrotRecoveryEnabled": ("bool", 0),
+  "CarrotGapRecoveryEnabled": ("bool", 0),
+  "CarrotTurnAccelEnabled": ("bool", 0),
+  "CarrotLateralReadinessEnabled": ("bool", 0),
+  "CarrotLeadPreviewEnabled": ("bool", 0),
+  "CarrotStoppingLeadEnabled": ("bool", 0),
+  "CarrotTrafficStopProfileEnabled": ("bool", 0),
+  "CarrotTrafficLightFusionEnabled": ("bool", 0),
+  "TrafficModeEnabled": ("bool", 0),
+  "CarrotRadarOnlyWarningEnabled": ("bool", 0),
+  "CarrotFastRadarEnabled": ("bool", 0),
+  "CarrotCutoutReliefEnabled": ("bool", 0),
+  "LoudBlindspotAlert": ("bool", 0),
+  "LoudBlindspotAlertWhenDisengaged": ("bool", 0),
+  "LoudBlindspotAlertMuteAtStandstill": ("bool", 0),
+  "LeadBrakeLights": ("bool", 0),
+  # FLM runtime injection: apply the friction curve / vehicle knobs from
+  # FLMActiveOverrides to the torque controller (read by
+  # selfdrive/controls/lib/latcontrol_torque.py:138).
+  "FlmRuntimeOverridesEnabled": ("bool", 0),
   # ATC / fork
   "AutoTurnDistOffset": ("int", 0),
   "AutoForkDistOffset": ("int", 30),

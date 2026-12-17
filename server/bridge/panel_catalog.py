@@ -30,7 +30,10 @@ CARROT_TUNING_UNAVAILABLE: frozenset[str] = frozenset({
   "CruiseMaxVals2",
   "CruiseMaxVals1",
   "CruiseMaxVals0",
-  "AlwaysLateral",
+  # AlwaysLateral / LateralTorqueCustom used to be listed here, but both have
+  # live readers (selfdrive/car/card.py:502 turn-hold context, and
+  # selfdrive/controls/lib/latcontrol_torque.py:77 torque controller) -- a
+  # hidden param with a reader is a bug, not a dead param.
   "AutoTurnInNotRoadEdge",
   "BsdDelayTime",
   "CameraYawTrimDeg",
@@ -47,7 +50,6 @@ CARROT_TUNING_UNAVAILABLE: frozenset[str] = frozenset({
   "LatMpcSteeringRateCost",
   "LatSmoothSec",
   "LateralTorqueAccelFactor",
-  "LateralTorqueCustom",
   "LateralTorqueFriction",
   "LateralTorqueKd",
   "LateralTorqueKf",
@@ -792,6 +794,225 @@ SUBPANELS: dict[str, dict[str, Any]] = {
       {
         "type": "section",
         "label": "Following Distance"
+      },
+      {
+        "type": "section",
+        "label": "Carrot Following Profiles"
+      },
+      {
+        "type": "float",
+        "param": "TrafficFollow",
+        "label": "Traffic Follow Time",
+        "desc": "How closely openpilot follows the car in front in dense traffic (seconds). Lower is closer.",
+        "min": 0.1,
+        "max": 3.0,
+        "step": 0.05,
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "float",
+        "param": "RelaxedFollow",
+        "label": "Relaxed Follow Time",
+        "desc": "Following time used when relaxed following is active (seconds).",
+        "min": 0.1,
+        "max": 4.0,
+        "step": 0.05,
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "float",
+        "param": "TrafficJerkAcceleration",
+        "label": "Traffic Jerk Acceleration",
+        "desc": "Acceleration limit used while closing on a slower vehicle in traffic (percent).",
+        "min": 0.0,
+        "max": 200.0,
+        "step": 5.0,
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "float",
+        "param": "RelaxedJerkAcceleration",
+        "label": "Relaxed Jerk Acceleration",
+        "desc": "Acceleration limit used when relaxed following is active (percent).",
+        "min": 0.0,
+        "max": 200.0,
+        "step": 5.0,
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "int",
+        "param": "SteerRatioRate",
+        "label": "Steer Ratio Rate",
+        "desc": "Rate at which the steering ratio adapts to the current speed (percent).",
+        "min": 0,
+        "max": 300,
+        "step": 5,
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "section",
+        "label": "Carrot Cruise Coasting"
+      },
+      {
+        "type": "bool",
+        "param": "CarrotCruiseCoastingEnabled",
+        "label": "Enable Cruise Coasting",
+        "desc": "Release the cruise overspeed brake within a bounded margin instead of braking hard.",
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "int",
+        "param": "CarrotCruiseCoastingPercent",
+        "label": "Cruise Coasting Margin",
+        "desc": "How far over the speed limit coasting may go before braking (percent).",
+        "min": 0,
+        "max": 50,
+        "step": 1,
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "bool",
+        "param": "CarrotCruiseAccelEnabled",
+        "label": "Enable Cruise Acceleration Tuning",
+        "desc": "Use the custom acceleration limits below while cruising.",
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "bool",
+        "param": "CarrotBrakingGapEnabled",
+        "label": "Enable Braking Gap Tuning",
+        "desc": "Use the custom braking gap behaviour below.",
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "bool",
+        "param": "CarrotTurnAccelEnabled",
+        "label": "Enable Turn Acceleration Tuning",
+        "desc": "Use the custom acceleration limits in turns.",
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "bool",
+        "param": "CarrotCutoutReliefEnabled",
+        "label": "Enable Cutout Relief",
+        "desc": "Soften the braking when a lead vehicle cuts out of the lane.",
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "bool",
+        "param": "CarrotStoppingLeadEnabled",
+        "label": "Enable Stopping Lead Handling",
+        "desc": "Use the dedicated behaviour for a lead vehicle that stops.",
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "section",
+        "label": "Carrot Traffic Alerts"
+      },
+      {
+        "type": "bool",
+        "param": "CarrotCutinAlertEnabled",
+        "label": "Enable Cut-in Alert",
+        "desc": "Warn when a vehicle cuts into your lane ahead.",
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "bool",
+        "param": "CarrotCutinPredecelEnabled",
+        "label": "Enable Cut-in Pre-deceleration",
+        "desc": "Ease off the accelerator when a cut-in is detected.",
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "bool",
+        "param": "CarrotGapRecoveryEnabled",
+        "label": "Enable Gap Recovery",
+        "desc": "Recover the desired gap after another vehicle merges in front.",
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "bool",
+        "param": "CarrotRecoveryEnabled",
+        "label": "Enable Recovery Terminal",
+        "desc": "Serve the standalone recovery web terminal on port 6999.",
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "bool",
+        "param": "CarrotRadarOnlyWarningEnabled",
+        "label": "Radar-only Warning",
+        "desc": "Give collision warnings from radar data only.",
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "bool",
+        "param": "CarrotFastRadarEnabled",
+        "label": "Fast Radar Processing",
+        "desc": "Use the faster radar processing path.",
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "bool",
+        "param": "TrafficModeEnabled",
+        "label": "Enable Traffic Mode",
+        "desc": "Use the traffic-specific following and acceleration behaviour.",
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "bool",
+        "param": "CarrotTrafficStopProfileEnabled",
+        "label": "Traffic Stop Profile",
+        "desc": "Use a dedicated profile for stopped traffic.",
+        "visible_if": {"param": "CarrotEnabled", "eq" : "1"}
+      },
+      {
+        "type": "bool",
+        "param": "CarrotTrafficLightFusionEnabled",
+        "label": "Traffic Light Fusion",
+        "desc": "Fuse traffic light readings from multiple sources.",
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "bool",
+        "param": "CarrotLateralReadinessEnabled",
+        "label": "Lateral Readiness",
+        "desc": "Only steer when the lateral controller reports it is ready.",
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "bool",
+        "param": "CarrotLeadPreviewEnabled",
+        "label": "Lead Preview",
+        "desc": "Show a preview of the lead vehicle in the model input.",
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "bool",
+        "param": "LeadBrakeLights",
+        "label": "Lead Brake Lights",
+        "desc": "Display and log a lead brake-lamp candidate (display only).",
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "bool",
+        "param": "LoudBlindspotAlert",
+        "label": "Loud Blindspot Alert",
+        "desc": "Play a loud sound when a blindspot vehicle is detected.",
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "bool",
+        "param": "LoudBlindspotAlertWhenDisengaged",
+        "label": "Loud Blindspot Alert When Disengaged",
+        "desc": "Keep the loud blindspot alert while openpilot is disengaged.",
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
+      },
+      {
+        "type": "bool",
+        "param": "LoudBlindspotAlertMuteAtStandstill",
+        "label": "Mute Blindspot Alert At Standstill",
+        "desc": "Mute the loud blindspot alert while stopped.",
+        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
       },
             {
         "type": "int",
@@ -1686,6 +1907,22 @@ SUBPANELS: dict[str, dict[str, Any]] = {
     "title": "Lateral Tuning",
     "parent": "carrot",
     "widgets": [{
+        "type": "section",
+        "label": "Torque Control"
+      },
+      {
+        "type": "bool",
+        "param": "AlwaysLateral",
+        "label": "Always Lateral",
+        "desc": "Keep lateral control active (turn-hold context in selfdrive/car/card.py:502) instead of releasing it on a turn signal."
+      },
+      {
+        "type": "bool",
+        "param": "LateralTorqueCustom",
+        "label": "Custom Lateral Torque",
+        "desc": "Use the custom torque parameters instead of the stock values (selfdrive/controls/lib/latcontrol_torque.py:77)."
+      },
+      {
         "type": "section",
         "label": "FLM Torque Learning"
       },{
