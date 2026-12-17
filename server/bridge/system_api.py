@@ -138,6 +138,18 @@ def run_action(action: str, payload: dict[str, Any] | None = None) -> dict[str, 
 
     if action == "webrtc_enable":
       p.put_bool("IsLiveStreaming", True, block=True)
+      # webrtcd needs manager to spawn it and aiortc to import (~10-15 s).
+      # Block here until the stream service actually listens, so the client's
+      # first /schema poll succeeds instead of racing the startup window and
+      # falling into the wake/retry loop.
+      import time as _time
+      from webui.server.bridge.stream_health_api import _port_open
+      for _ in range(60):
+        if _port_open("127.0.0.1", 5001):
+          break
+        _time.sleep(0.5)
+      else:
+        return {"ok": False, "action": action, "error": "webrtcd did not start within 30 s"}
       return {"ok": True, "action": action}
 
     if action == "webrtc_disable":
