@@ -2420,6 +2420,16 @@ async function showTrainingGuide() {
       single: !cont,
     });
     if (!ok && cont) break;
+    // Reaching the last page means the user has reviewed the training guide:
+    // mark it complete (same as Big UI finishing the guide), so the
+    // "unable to start driving" banner clears without re-running the full
+    // onboarding dialog. The full-guide path already writes this via
+    // onboarding.js finishTraining().
+    if (i === pages.length - 1) {
+      try {
+        await apiPut("/api/opui/onboarding/complete", { phase: "training" });
+      } catch (_) { /* best effort */ }
+    }
   }
 }
 
