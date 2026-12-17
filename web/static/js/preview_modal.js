@@ -9,6 +9,7 @@
  * opens the preview on the device GUI (via params) AND pops up the picture here.
  */
 import { tr } from "./i18n.js?v=3";
+import { apiPost } from "./api.js";
 
 let modalRoot = null;
 let modalVideo = null;
@@ -137,6 +138,14 @@ export async function openPreview(kind, { onClose } = {}) {
 export function closePreview() {
   if (!modalRoot || modalRoot.hidden) return;
   detachStream();
+  // Sync the whole preview stack off: the device-panel buttons toggled
+  // IsDriverViewEnabled / IsOnroadPreview to open this modal, so closing via
+  // the X must land the same params back OFF (Big UI parity) and reclaim the
+  // stream stack immediately. Idempotent, so the panel button closing the
+  // modal again is harmless.
+  const kind = modalKind;
+  apiPost("/api/opui/action/preview_close", { kind: kind || "road" }).catch(() => {});
+  window.dispatchEvent(new CustomEvent("opui:preview-closed", { detail: { kind: kind || "road" } }));
   modalRoot.setAttribute("hidden", "");
   modalRoot.setAttribute("aria-hidden", "true");
   document.body.classList.remove("opui-preview-open");

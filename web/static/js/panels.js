@@ -2547,6 +2547,17 @@ function dualButtonClass(side) {
   return "";
 }
 
+// Preview modal closed via its X button: mirror the params reset into the
+// panel caches and refresh button states, keeping the device-panel toggles
+// in sync with what closePreview just turned off on the backend.
+window.addEventListener("opui:preview-closed", (e) => {
+  if (deviceExtrasCache) {
+    deviceExtrasCache.driver_view_enabled = false;
+    deviceExtrasCache.onroad_preview = false;
+  }
+  requestPanelRefresh();
+});
+
 function renderDualButtonRow(w) {
   const left = w.left || {};
   const right = w.right || {};

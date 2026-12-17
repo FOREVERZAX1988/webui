@@ -156,6 +156,18 @@ def run_action(action: str, payload: dict[str, Any] | None = None) -> dict[str, 
       p.put_bool("IsLiveStreaming", False, block=True)
       return {"ok": True, "action": action}
 
+    if action == "preview_close":
+      # Idempotent close-out for the preview modal's X button: whichever
+      # preview the modal showed must land back OFF, and the stream stack is
+      # reclaimed right away instead of idling out. Unlike the "onroad_preview"
+      # toggle this can never re-enable anything, so modal-close and the
+      # device-panel button can both fire it safely.
+      kind = str(payload.get("kind", "road"))
+      p.put_bool("IsDriverViewEnabled", False, block=True)
+      p.put_bool("IsOnroadPreview", False, block=True)
+      p.put_bool("IsLiveStreaming", False, block=True)
+      return {"ok": True, "action": action, "kind": kind}
+
     if action in ("driver_view_enable", "driver_view_disable"):
       from webui.server.bridge.offroad_guard import require_offroad
       blocked = require_offroad()
