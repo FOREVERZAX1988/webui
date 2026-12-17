@@ -61,6 +61,17 @@ async function attachStream(kind) {
       console.warn("[preview-modal] driver switch failed:", err);
     }
   }
+  // Stream is live (frames are already rendering on modalVideo). Clear the
+  // "Connecting..." status: nothing in the success path did, so the label
+  // stayed on top of a playing video. The playing listener below is the
+  // belt-and-braces path for camera switches that renegotiate the track.
+  setStatus("");
+}
+
+function bindModalVideoOnce() {
+  if (!modalVideo || modalVideo.dataset.statusBound) return;
+  modalVideo.dataset.statusBound = "1";
+  modalVideo.addEventListener("playing", () => setStatus(""));
 }
 
 async function detachStream() {
@@ -98,6 +109,7 @@ function buildDom() {
   modalWrap = modalRoot.querySelector(".opui-preview-video-wrap");
   modalStatus = modalRoot.querySelector(".opui-preview-status");
 
+  bindModalVideoOnce();
   modalRoot.querySelector(".opui-preview-close").addEventListener("click", () => closePreview());
   modalRoot.addEventListener("click", (e) => {
     if (e.target === modalRoot) closePreview();
