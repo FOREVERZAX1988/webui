@@ -41,7 +41,7 @@ def _bundled_regions(region_type: str) -> dict[str, Any] | None:
 
 
 def _disk_cache_path(region_type: str) -> Path:
-  key = (region_type or "Country").lower()
+  key = (region_type or "Country").lower().replace(":", "_")
   return _CACHE_DIR / f"osm_{key}_regions.json"
 
 
@@ -160,6 +160,20 @@ def osm_regions() -> dict[str, Any]:
   return {"ok": True, "lazy": True}
 
 
+def _china_provinces_payload() -> dict[str, Any] | None:
+  """Offline Chinese province picker from our embedded table (no network)."""
+  try:
+    from openpilot.sunnypilot.mapd.china_provinces import CHINA_ALL_REF, CHINA_PROVINCES
+    provinces = sorted(
+      [{"name": ref, "title": name} for ref, name, _ in CHINA_PROVINCES],
+      key=lambda p: p["title"],
+    )
+    provinces.insert(0, {"name": CHINA_ALL_REF, "title": "All provinces"})
+    return {"ok": True, "region_type": "Province", "states": provinces}
+  except Exception:
+    return None
+
+
 def osm_fetch_regions(region_type: str = "Country", country: str = "") -> dict[str, Any]:
   key = region_type or "Country"
   cache_key = f"{key}:{country}"
@@ -173,25 +187,44 @@ def osm_fetch_regions(region_type: str = "Country", country: str = "") -> dict[s
   # Chinese provinces are not in pfeiferj/mapd's static state list; build the
   # picker from our embedded table so it works offline and avoids 404s.
   if key == "State" and country == "CN":
-    try:
-      from openpilot.sunnypilot.mapd.china_provinces import CHINA_ALL_REF, CHINA_PROVINCES
-      provinces = sorted(
-        [{"name": ref, "title": name} for ref, name, _ in CHINA_PROVINCES],
-        key=lambda p: p["title"],
-      )
-      provinces.insert(0, {"name": CHINA_ALL_REF, "title": "All provinces"})
-      data = {"ok": True, "region_type": "Province", "states": provinces}
+    data = _china_provinces_payload()
+    if data:
       _REGIONS_CACHE[cache_key] = data
       _save_disk_cache(cache_key, data)
       return data
-    except Exception as exc:
-      return {"ok": False, "error": str(exc)}
+    return {"ok": False, "error": "Chinese province table unavailable"}
 
   try:
     import requests
     base_url = "https://raw.githubusercontent.com/pfeiferj/openpilot-mapd/main/"
     file_name = "nation_bounding_boxes.json" if key == "Country" else "us_states_bounding_boxes.json"
-    raw = requests.get(base_url + file_name, timeout=10).json()
+    url = base_url + file_name
+    # The region lists live on raw.githubusercontent.com. Reuse the model
+    # catalog's mirror logic: raw GitHub URLs get the jsDelivr/proxy candidates
+    # (latency-probed), while a self-hosted/cnb URL is returned as a single
+    # direct candidate -- no proxy prefix on a host the proxies cannot serve.
+    candidates = [url]
+    try:
+      from openpilot.sunnypilot.models.mirror import catalog_fetch_candidates
+      candidates = catalog_fetch_candidates(url, None)
+      if len(candidates) > 1:
+        try:
+          from openpilot.sunnypilot.models.http_probe import probe_sorted
+          candidates = probe_sorted(candidates)
+        except Exception:
+          pass
+    except Exception:
+      pass  # mirror helpers unavailable: fall back to the direct URL
+    raw = None
+    last_exc: Exception | None = None
+    for candidate in candidates:
+      try:
+        raw = requests.get(candidate, timeout=10).json()
+        break
+      except Exception as e:
+        last_exc = e
+    if raw is None:
+      raise last_exc or RuntimeError("no region-list candidate succeeded")
     if key == "Country":
       countries = sorted(
         [{"name": k, "title": v.get("full_name", k)} for k, v in raw.items()],
@@ -217,6 +250,14 @@ def osm_fetch_regions(region_type: str = "Country", country: str = "") -> dict[s
       return cached
     bundled = _bundled_regions(key)
     if bundled:
+      # Never fall back to the bundled US-state list for China: the offline
+      # province table exists and is authoritative, so a failed import must
+      # not silently show American states under the China picker.
+      if key == "State" and country == "CN":
+        provinces = _china_provinces_payload()
+        if provinces:
+          _REGIONS_CACHE[cache_key] = provinces
+          return provinces
       _REGIONS_CACHE[cache_key] = bundled
       return bundled
     if os.environ.get("WEBUI_DEV_PC") == "1":
