@@ -45,6 +45,41 @@ const TRAFFIC = {
   2: { c: "#4ade80", t: () => tr("Green light") },
   3: { c: "#34d399", t: () => tr("Left-turn green") },
 };
+// Detailed deceleration reason, mirroring CP
+// selfdrive/carrot/deceleration_source.py:maneuver_presentation(). The bridge
+// already exposes desired_source / turn_info / atc_type, so the web panel can
+// show the same turn/fork/uturn/curve/ramp/atc refinement as the cluster.
+// Colour modes: 3 = vehicle CAN navigation, 4 = external/phone navigation,
+// 2 = normal deceleration. Returns null when there is no maneuver to refine,
+// so the caller keeps using the pre-resolved desired_source_label/color.
+function maneuverPresentation(source, turnInfo, atcType) {
+  const raw = String(source || "").trim().toLowerCase();
+  if (!raw) return null;
+  const base = /(:n|:v|:c)$/.test(raw) ? raw.slice(0, -2) : raw;
+  const mode = raw.endsWith(":v") ? 3 : raw.endsWith(":n") ? 4 : 2;
+  const turn = turnInfo === null || turnInfo === undefined || turnInfo === ""
+    ? null : Number(turnInfo);
+  const resolvedTurn = turn === null || !Number.isFinite(turn) ? null : turn;
+  if (base === "atc" || base === "hda_atc") {
+    const byTurn = { 1: "turn", 2: "turn", 3: "fork", 4: "fork", 7: "uturn" };
+    let label = resolvedTurn === null ? "atc" : (byTurn[resolvedTurn] || "atc");
+    if (resolvedTurn === null) {
+      const parts = String(atcType || "").toLowerCase().split(/\s+/).filter(Boolean);
+      if (parts[0] === "uturn") label = "uturn";
+      else if (parts.length >= 2 && (parts[1] === "left" || parts[1] === "right")) {
+        label = { turn: "turn", atc: "turn", fork: "fork" }[parts[0]] || "atc";
+      }
+    }
+    return [label, base === "hda_atc" ? 3 : raw === "atc" ? 4 : mode];
+  }
+  if (base === "atc2") return ["atc2", 4];
+  if (["stock_turn", "stock_ramp", "hda_curve", "hda_ramp"].includes(base)) {
+    return [base.split("_").slice(1).join("_"), 3];
+  }
+  if (base === "vturn" || base === "model") return [base, 2];
+  if (["curve", "ramp", "turn", "route"].includes(base)) return [base, raw === "route" ? 4 : mode];
+  return null;
+}
 // TMC congestion colouring (App §2.5): very-free -> free -> slow -> congested
 // -> severe -> unknown/current. 0 and 10 are "no data"/"current position".
 const TMC_COLORS = {
@@ -337,10 +372,13 @@ function badgesHtml(nav, speedKph, spHud) {
     badges.push(`<span class="cn-badge">${cate}${esc(nav.road_name)}</span>`);
   }
   if (nav.desired_speed > 0 && (nav.desired_source_label || nav.desired_source)) {
-    // Prefer the resolved reason + colour from carrot_man; fall back to the raw
-    // token so an older packet still renders something rather than nothing.
-    const label = nav.desired_source_label || esc(nav.desired_source).slice(0, 10);
-    const mode = Number(nav.desired_source_color) || 0;
+    // Prefer the same turn/fork/uturn + navi-tint refinement the cluster shows,
+    // then the pre-resolved reason/color from carrot_man, then the raw token so
+    // an older packet still renders something rather than nothing. The two
+    // existing bridge fields are kept unchanged for other consumers.
+    const maneuver = maneuverPresentation(nav.desired_source, nav.turn_info, nav.atc_type);
+    const label = maneuver ? maneuver[0] : (nav.desired_source_label || esc(nav.desired_source).slice(0, 10));
+    const mode = maneuver ? maneuver[1] : (Number(nav.desired_source_color) || 0);
     const cls = mode === 3 ? " is-vnavi" : mode === 4 ? " is-extnavi" : "";
     badges.push(`<span class="cn-badge cn-badge--apply${cls}">${esc(label)} ${nav.desired_speed}</span>`);
   }
