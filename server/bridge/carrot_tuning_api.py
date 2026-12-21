@@ -64,9 +64,9 @@ CARROT_TUNING_DEFAULTS: dict[str, tuple[str, Any]] = {
   "AutoDoForkDecalDist": ("int", 20),
   "AutoDoForkBlinkerDistH": ("int", 30),
   "AutoDoForkNavDistH": ("int", 50),
-  "AutoUpRoadLimit": ("int", 0),
+  "AutoUpRoadLimit": ("bool", 0),
   "AutoUpRoadLimit40KMH": ("int", 15),
-  "AutoUpHighwayRoadLimit": ("int", 0),
+  "AutoUpHighwayRoadLimit": ("bool", 0),
   "AutoUpHighwayRoadLimit40KMH": ("int", 15),
   "RoadType": ("int", -1),
   "AutoForkDecalRateH": ("int", 80),
@@ -182,8 +182,8 @@ CARROT_TUNING_DEFAULTS: dict[str, tuple[str, Any]] = {
   "SteerActuatorDelay": ("int", 30),
   "SteerRatioRate": ("int", 100),
   # --- Carrot vehicle / CAN / buttons (webui exposure) ---
-  "AutoGasSyncSpeed": ("bool", 0),
-  "CancelButtonMode": ("bool", 0),
+  "AutoGasSyncSpeed": ("int", 0),
+  "CancelButtonMode": ("int", 0),
   "LfaButtonMode": ("int", 0),
   # --- Carrot misc driving (webui exposure) ---
   "ApplyModelSpeed": ("int", 0),
