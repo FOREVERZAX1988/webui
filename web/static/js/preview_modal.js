@@ -9,6 +9,7 @@
  * opens the preview on the device GUI (via params) AND pops up the picture here.
  */
 import { tr } from "./i18n.js?v=3";
+import { apiPost } from "./api.js";
 
 let modalRoot = null;
 let modalVideo = null;
@@ -61,6 +62,17 @@ async function attachStream(kind) {
       console.warn("[preview-modal] driver switch failed:", err);
     }
   }
+  // Stream is live (frames are already rendering on modalVideo). Clear the
+  // "Connecting..." status: nothing in the success path did, so the label
+  // stayed on top of a playing video. The playing listener below is the
+  // belt-and-braces path for camera switches that renegotiate the track.
+  setStatus("");
+}
+
+function bindModalVideoOnce() {
+  if (!modalVideo || modalVideo.dataset.statusBound) return;
+  modalVideo.dataset.statusBound = "1";
+  modalVideo.addEventListener("playing", () => setStatus(""));
 }
 
 async function detachStream() {
@@ -98,6 +110,7 @@ function buildDom() {
   modalWrap = modalRoot.querySelector(".opui-preview-video-wrap");
   modalStatus = modalRoot.querySelector(".opui-preview-status");
 
+  bindModalVideoOnce();
   modalRoot.querySelector(".opui-preview-close").addEventListener("click", () => closePreview());
   modalRoot.addEventListener("click", (e) => {
     if (e.target === modalRoot) closePreview();
@@ -125,6 +138,14 @@ export async function openPreview(kind, { onClose } = {}) {
 export function closePreview() {
   if (!modalRoot || modalRoot.hidden) return;
   detachStream();
+  // Sync the whole preview stack off: the device-panel buttons toggled
+  // IsDriverViewEnabled / IsOnroadPreview to open this modal, so closing via
+  // the X must land the same params back OFF (Big UI parity) and reclaim the
+  // stream stack immediately. Idempotent, so the panel button closing the
+  // modal again is harmless.
+  const kind = modalKind;
+  apiPost("/api/opui/action/preview_close", { kind: kind || "road" }).catch(() => {});
+  window.dispatchEvent(new CustomEvent("opui:preview-closed", { detail: { kind: kind || "road" } }));
   modalRoot.setAttribute("hidden", "");
   modalRoot.setAttribute("aria-hidden", "true");
   document.body.classList.remove("opui-preview-open");

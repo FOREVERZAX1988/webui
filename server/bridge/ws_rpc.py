@@ -311,7 +311,11 @@ def dispatch_http(method: str, path: str, body: dict[str, Any] | None = None) ->
     if method == "GET" and clean_path == "/api/opui/osm/regions":
       q = parse_qs(parsed.query)
       region_type = (q.get("type") or ["Country"])[0]
-      return osm_fetch_regions(region_type)
+      # The HTTP route passes country through; the WS RPC path used to drop it,
+      # so picking China always queried the US-state list (country="") instead
+      # of the built-in Chinese province table. Keep both routes identical.
+      country = (q.get("country") or [""])[0]
+      return osm_fetch_regions(region_type, country)
 
     if method == "POST" and clean_path == "/api/opui/osm/select":
       return osm_select_region(

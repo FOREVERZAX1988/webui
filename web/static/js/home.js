@@ -58,6 +58,10 @@ export function updateHomeScreen(home) {
       icon.src = assetUrl(home.experimental_mode
         ? "selfdrive/assets/icons/experimental_grey.png"
         : "selfdrive/assets/icons/couch.png");
+      // the trimmed asset tree may not ship these icons; hide instead of
+      // retrying every frame (each failed load re-fired this handler)
+      icon.onerror = () => { icon.hidden = true; };
+      icon.onload = () => { icon.hidden = false; };
     }
     const label = expBanner.querySelector(".opui-home-exp-label");
     if (label) {
