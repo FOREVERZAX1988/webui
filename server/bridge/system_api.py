@@ -34,11 +34,14 @@ def run_action(action: str, payload: dict[str, Any] | None = None) -> dict[str, 
       blocked = require_offroad() or require_disengaged()
       if blocked:
         return blocked
-      for key in ("CalibrationParams", "LiveTorqueParameters", "LiveParametersV2", "LiveDelay"):
+      for key in ("CalibrationParams", "LiveTorqueParameters", "LiveParametersV2", "LiveDelay",
+                  "ImuCalibrationMatrix", "ImuCalibrationStatus"):
         try:
           p.remove(key)
         except Exception:
           pass
+      if p.get_bool("ImuCalibrationEnabled"):
+        p.put_bool("ImuCalibrationRequested", True, block=True)
       p.put_bool("OnroadCycleRequested", True, block=True)
       return {"ok": True, "action": action}
 
