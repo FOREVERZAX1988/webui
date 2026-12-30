@@ -138,6 +138,13 @@ def _seed_params() -> dict[str, bytes | str]:
     "QuietMode": b"0",
     "OnroadUploads": b"1",
     "OffroadMode": b"0",
+    "OffroadModeRequested": b"0",
+    "SafeMode": b"0",
+    "IsOnroadPreview": b"0",
+    "IsDriverViewEnabled": b"0",
+    "RecordingMode": b"2",
+    "LongitudinalFollowingProfileEnabled": b"0",
+    "SunnyconfPairingCode": b"",
     "HasAcceptedTerms": b"2",
     "HasAcceptedTermsSP": b"1.0",
     "CompletedSunnylinkConsentVersion": b"1.0",
@@ -174,7 +181,7 @@ class MockParams:
     if val in ("0", "1") and key not in (
       "LongitudinalPersonality", "DistractionDetectionLevel", "ChevronInfo",
       "DevUIInfo", "SpeedLimitMode", "MadsSteeringMode", "MaxTimeOffroad",
-      "DeviceBootMode", "AutoLaneChangeTimer",
+      "DeviceBootMode", "AutoLaneChangeTimer", "RecordingMode",
     ):
       return ParamKeyType.BOOL
     try:
@@ -184,6 +191,12 @@ class MockParams:
       return ParamKeyType.STRING
 
   def get(self, key: str, block: bool = False, default=None, return_default: bool = False):
+    # Mirror the road-state params manager keeps in Params so guarded runtime
+    # transitions (Safe Mode restore) can read them on the PC preview.
+    if key == "IsOnroad":
+      return "1" if SIM.get("started") else "0"
+    if key == "IsOffroad":
+      return "0" if SIM.get("started") else "1"
     if key not in MockParams._store:
       if return_default:
         return 0 if "Level" in key or "Personality" in key else default
@@ -206,6 +219,13 @@ class MockParams:
 
   def put(self, key: str, val, block: bool = False) -> None:
     MockParams._store[key] = val if isinstance(val, (bytes, bytearray)) else str(val).encode()
+    # PC preview has no hardwared to apply the forced-offroad request, so mirror
+    # its effect locally: OffroadModeRequested drives the applied OffroadMode.
+    if key == "OffroadModeRequested":
+      raw = MockParams._store[key]
+      text = raw.decode(errors="replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+      on = text.strip().lower() in ("1", "true", "yes", "on")
+      MockParams._store["OffroadMode"] = b"1" if on else b"0"
 
   def put_bool(self, key: str, val: bool, block: bool = False) -> None:
     self.put(key, b"1" if val else b"0", block=block)

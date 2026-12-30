@@ -214,15 +214,36 @@ def run_action(action: str, payload: dict[str, Any] | None = None) -> dict[str, 
         return blocked
       enable = bool(payload.get("enable", False))
       try:
-        from openpilot.sunnypilot.common.safe_mode_runtime import set_safe_mode
-        set_safe_mode(enable)
-        return {"ok": True, "action": action, "safe_mode": enable}
+        from openpilot.sunnypilot.common.safe_mode_runtime import SafeModeError, set_safe_mode
       except ImportError:
         # No silent fallback: Safe Mode is a guarded transition, not a bare
         # param write — a direct store write would bypass the safety gate.
         return {"ok": False, "error": "safe mode runtime not available"}
+      kwargs: dict[str, Any] = {}
+      if os.environ.get("WEBUI_DEV_PC") == "1":
+        try:
+          from webui.dev.mock_runtime import SIM
+          started = bool(SIM.get("started"))
+          kwargs = {"is_onroad": started, "is_offroad": not started}
+        except Exception:
+          pass
+      try:
+        new_status = set_safe_mode(p, enable, **kwargs)
+      except SafeModeError as exc:
+        return {"ok": False, "error": str(exc), "reason": str(exc)}
       except Exception as exc:
         return {"ok": False, "error": str(exc)}
+      return {
+        "ok": True,
+        "action": action,
+        "safe_mode": bool(new_status.get("active")),
+        "safe_mode_status": {
+          "active": bool(new_status.get("active")),
+          "reason": new_status.get("reason") or "",
+          "canEnter": bool(new_status.get("canEnter")),
+          "canRestore": bool(new_status.get("canRestore")),
+        },
+      }
 
     if action == "dismiss_offroad_alert":
       key = str(payload.get("key", "")).strip()

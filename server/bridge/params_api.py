@@ -26,6 +26,18 @@ _CUSTOM_PANEL_PARAMS: dict[str, list[str]] = {
   "device": [
     # RecordingMode gates the Onroad Uploads toggle (big UI device.py:119-126).
     "RecordingMode",
+    # Always Offroad / Safe Mode rows live outside the widget list and must
+    # still ride the panel value hash so pushes reach the client without a reload.
+    "OffroadMode",
+    "OffroadModeRequested",
+    "SafeMode",
+    "IsOnroadPreview",
+    "IsDriverViewEnabled",
+  ],
+  # Following Profile custom panel rows mirror these params (big UI cruise page).
+  "cruise__following_profiles": [
+    "LongitudinalFollowingProfileEnabled",
+    "LongitudinalFollowingProfile",
   ],
   "visuals": [
     # LaneCenterUI gating/desc follow Blendful (big UI visuals_zp.py:36-43).
@@ -279,19 +291,21 @@ def put_param(key: str, value: str, *, needs_cycle: bool = False,
       except Exception as exc:
         return {"ok": False, "error": str(exc)}
 
-    # OffroadMode goes through set_always_offroad runtime (mirrors big UI).
-    if key == "OffroadMode":
+    # OffroadModeRequested goes through set_always_offroad runtime (mirrors big UI);
+    # the applied flag OffroadMode itself is owned by hardwared, so a direct write
+    # to it is only a fallback for old callers.
+    if key in ("OffroadMode", "OffroadModeRequested"):
       coerced = _coerce_write_value(ptype_enum, value)
       try:
-        from openpilot.sunnypilot.ui_state import set_always_offroad
+        from openpilot.selfdrive.ui.sunnypilot.ui_state import set_always_offroad
         set_always_offroad(p, bool(coerced))
-        return {"ok": True, "key": key, "value": "1" if coerced else "0"}
-      except ImportError:
-        # Fallback: direct param write
-        p.put_bool(key, coerced, block=True)
+        return {"ok": True, "key": key, "value": "1" if bool(coerced) else "0"}
+      except Exception:
+        # Fallback: direct param write (set_always_offroad only writes the requested key).
+        p.put_bool("OffroadModeRequested", coerced, block=True)
+        if key == "OffroadMode":
+          p.put_bool(key, coerced, block=True)
         return {"ok": True, "key": key, "value": _read_param_value(p, key, ptype)}
-      except Exception as exc:
-        return {"ok": False, "error": str(exc)}
 
     if ptype_enum == ParamKeyType.BOOL:
       coerced = _coerce_write_value(ptype_enum, value)

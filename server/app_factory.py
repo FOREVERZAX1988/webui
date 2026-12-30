@@ -42,6 +42,29 @@ def create_app() -> web.Application:
   app.middlewares.insert(0, cors)
 
   @web.middleware
+  async def opui_mutation_broadcast(request, handler):
+    resp = await handler(request)
+    # HTTP mutations (direct fetch, another client, curl) must reach connected
+    # viewers just like WS rpc mutations do — don't wait for the periodic sweep.
+    if (
+      request.method in ("PUT", "POST", "DELETE")
+      and request.path.startswith("/api/opui/")
+      and getattr(resp, "status", 500) < 400
+    ):
+      import asyncio
+      from webui.server.bridge.ws_handler import broadcast_state_mutation, ws_connection_count
+      if ws_connection_count():
+        async def _push():
+          try:
+            await broadcast_state_mutation(request.method, request.path)
+          except Exception:
+            pass
+        asyncio.create_task(_push())
+    return resp
+
+  app.middlewares.insert(0, opui_mutation_broadcast)
+
+  @web.middleware
   async def no_cache_js(request, handler):
     resp = await handler(request)
     if request.path.startswith("/static/js/") or request.path.startswith("/static/css/"):
