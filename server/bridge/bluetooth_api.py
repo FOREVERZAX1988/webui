@@ -6,7 +6,7 @@ via _guard_stationary() in bluetoothd, not here.
 
 Requires:
   - jeepney (D-Bus async, for BlueZ integration)
-  - sudo access (for systemctl bluetooth, chgrp/chmod on evdev nodes)
+  - sudo access (for the runit `bluetooth`/`bluetooth-radio` services, chgrp/chmod on evdev nodes)
 
 Endpoints exposed via routes/__init__.py:
   GET  /api/opui/bluetooth           → status snapshot
@@ -81,30 +81,48 @@ async def _has_bluez() -> bool:
 
 
 async def _service_running() -> bool:
-  """Check whether the bluetooth systemd service is active."""
+  """Check whether the bluetooth runit service (bluetoothd) is running."""
+  # AGNOS 21 runs runit: `sv status` prints "run: <name>: ..." when the service
+  # is up and exits 0 once the command reached runsv, so read the state prefix.
   process = await asyncio.create_subprocess_exec(
-    'systemctl', 'is-active', '--quiet', 'bluetooth',
-    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+    'sudo', '-n', 'sv', 'status', 'bluetooth',
+    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
   )
   try:
-    return await asyncio.wait_for(process.wait(), 3) == 0
+    stdout, _ = await asyncio.wait_for(process.communicate(), 3)
+    return process.returncode == 0 and stdout.startswith(b'run:')
   except TimeoutError:
     process.kill()
     await process.wait()
     return False
 
 
-async def _radio_enabled() -> bool:
-  """Check if the Bluetooth radio is enabled via /data/bluetooth/ENABLED."""
-  process = await asyncio.create_subprocess_exec(
-    'sudo', '-n', 'test', '-f', '/data/bluetooth/ENABLED',
-    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
-  )
+RADIO_PARAM_PATH = '/data/params/d/BluetoothEnabled'
+
+
+def _set_radio_param(enabled: bool) -> None:
+  """Write upstream sunnypilot's BluetoothEnabled param, the image radio lease."""
   try:
-    return await asyncio.wait_for(process.wait(), 3) == 0
-  except TimeoutError:
-    process.kill()
-    await process.wait()
+    from openpilot.common.params import Params
+    Params().put_bool('BluetoothEnabled', enabled, block=True)
+    return
+  except Exception:
+    pass
+  # Fallback when libparams cannot be loaded (dev checkout): the image's
+  # bluetooth-param-watcher watches this file directly.
+  try:
+    with open(RADIO_PARAM_PATH, 'w') as f:
+      f.write('1' if enabled else '0')
+  except OSError as exc:
+    raise ValueError(f'could not write {RADIO_PARAM_PATH}: {exc}') from None
+
+
+async def _radio_enabled() -> bool:
+  """The image radio follows sunnypilot's BluetoothEnabled param (1 = attached/on)."""
+  try:
+    with open(RADIO_PARAM_PATH, 'rb') as f:
+      return f.read().strip() == b'1'
+  except OSError:
     return False
 
 
@@ -285,14 +303,15 @@ async def api_bluetooth_mutate(request: web.Request) -> web.Response:
         if type(body.get('enabled')) is not bool:
           raise ValueError('enabled must be boolean')
         await client.close()
+        # Write the param before touching the service: the image's
+        # bluetooth-param-watcher reconciles bluetooth-radio from this file and
+        # would otherwise race a bare sv down/up. bluetoothd and bluealsa stay
+        # up (upstream AGNOS keeps both enabled; only the radio detaches).
+        _set_radio_param(body['enabled'])
         commands = (
-          [['sudo', '-n', 'mkdir', '-p', '/data/bluetooth'],
-           ['sudo', '-n', 'touch', '/data/bluetooth/ENABLED'],
-           ['sudo', '-n', 'systemctl', 'start', 'carrot-bluetooth-radio']]
+          [['sudo', '-n', 'sv', 'up', 'bluetooth-radio']]
           if body['enabled']
-          else [['sudo', '-n', 'rm', '-f', '/data/bluetooth/ENABLED'],
-                 ['sudo', '-n', 'systemctl', 'stop', 'carrot-bluetooth-radio'],
-                 ['sudo', '-n', 'systemctl', 'stop', 'bluetooth']]
+          else [['sudo', '-n', 'sv', '-w', '10', 'down', 'bluetooth-radio']]
         )
         for command in commands:
           proc = await asyncio.create_subprocess_exec(
@@ -312,7 +331,7 @@ async def api_bluetooth_mutate(request: web.Request) -> web.Response:
       elif operation == 'install':
         proc = await asyncio.create_subprocess_exec(
           'sudo', '-n', 'bash', '-c',
-          'apt-get update && apt-get install -y bluez && systemctl start bluetooth',
+          'apt-get update && apt-get install -y bluez && sv up bluetooth',
           stdout=asyncio.subprocess.PIPE,
           stderr=asyncio.subprocess.PIPE,
         )
@@ -328,7 +347,7 @@ async def api_bluetooth_mutate(request: web.Request) -> web.Response:
       elif operation == 'service':
         if type(body.get('start')) is not bool:
           raise ValueError('start must be boolean')
-        command = ['sudo', '-n', 'systemctl', 'start', 'bluetooth'] if body['start'] else ['sudo', '-n', 'systemctl', 'stop', 'bluetooth']
+        command = ['sudo', '-n', 'sv', 'up', 'bluetooth'] if body['start'] else ['sudo', '-n', 'sv', 'down', 'bluetooth']
         proc = await asyncio.create_subprocess_exec(
           *command,
           stdout=asyncio.subprocess.DEVNULL,

@@ -219,18 +219,12 @@ async def _handle_client(ws: web.WebSocketResponse, msg: dict[str, Any]) -> None
     path = str(msg.get("path") or "")
     body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
     result = await asyncio.to_thread(dispatch_http, method, path, body)
-    await ws.send_json({"type": "rpc_result", "id": req_id, **result})
-    if result.get("ok") and method == "PUT" and "/api/opui/params/" in path:
-      key = path.rsplit("/", 1)[-1].split("?")[0]
-      await _broadcast_panel_updates_for_key(key)
-      if key in OVERLAY_PARAM_KEYS:
-        invalidate_overlay_params_cache()
-      if key == "LanguageSetting":
-        await _broadcast_i18n(force=True)
-    if result.get("ok") and method == "PUT" and path.rstrip("/").endswith("/api/opui/display/brightness"):
-      await _broadcast_panel_updates_for_key("Brightness")
-    if result.get("ok") and method == "POST" and path.rstrip("/").endswith("/api/opui/device/language"):
-      await _broadcast_i18n(force=True)
+    # `type` / `id` must win over the payload: param GET results carry their
+    # own `type: "STRING"|"BOOL"|...` field, which used to clobber the envelope
+    # type and left the client's rpc promise hanging until its 30s timeout.
+    await ws.send_json({**result, "type": "rpc_result", "id": req_id})
+    if result.get("ok"):
+      await broadcast_state_mutation(method, path)
     return
 
   if mtype == "put_param":
@@ -241,7 +235,7 @@ async def _handle_client(ws: web.WebSocketResponse, msg: dict[str, Any]) -> None
     acknowledge = bool(msg.get("acknowledge", False))
     result = await asyncio.to_thread(
       put_param, key, value, needs_cycle=needs_cycle, acknowledged=acknowledge)
-    await ws.send_json({"type": "put_param_result", "id": req_id, **result})
+    await ws.send_json({**result, "type": "put_param_result", "id": req_id})
     if result.get("ok"):
       await _broadcast_panel_updates_for_key(key)
       if key in OVERLAY_PARAM_KEYS:
@@ -277,6 +271,29 @@ async def _broadcast_i18n(force: bool = False) -> None:
   for ws in dead:
     _connections.discard(ws)
     _meta.pop(ws, None)
+
+
+async def broadcast_state_mutation(method: str, path: str) -> None:
+  """Push fresh panel/custom/i18n snapshots after a successful mutation.
+
+  Shared by the WS rpc path and the HTTP route middleware (external clients,
+  curl, another browser) so every viewer updates without reloading.
+  """
+  method = method.upper()
+  if method == "PUT" and "/api/opui/params/" in path:
+    key = path.split("/api/opui/params/", 1)[1].split("?")[0].strip("/")
+    await _broadcast_panel_updates_for_key(key)
+    if key in OVERLAY_PARAM_KEYS:
+      invalidate_overlay_params_cache()
+    if key == "LanguageSetting":
+      await _broadcast_i18n(force=True)
+  elif method in ("PUT", "POST", "DELETE"):
+    # Actions (safe_mode, onroad_preview, driver_view, calibration, wifi,
+    # following-profile, ...) change state outside the param PUT path;
+    # refresh the watching client's panel/custom snapshots immediately.
+    await _broadcast_panel_updates_for_key("")
+    if method == "POST" and path.rstrip("/").endswith("/api/opui/device/language"):
+      await _broadcast_i18n(force=True)
 
 
 async def _broadcast_panel_updates_for_key(_key: str) -> None:

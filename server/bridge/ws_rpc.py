@@ -101,6 +101,8 @@ def bootstrap_payload() -> dict[str, Any]:
 
 
 def custom_panel_data(panel_id: str) -> dict[str, Any] | None:
+  if panel_id == "device":
+    return device_extras()
   if panel_id == "software":
     return software_status()
   if panel_id == "firehose":

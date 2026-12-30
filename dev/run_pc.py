@@ -31,13 +31,14 @@ def main() -> None:
   install_openpilot_mocks(str(ROOT))
 
   from aiohttp import web
-  from webui.server.routes import register_routes
 
-  app = web.Application(client_max_size=32 * 1024 * 1024)
-  register_routes(app)
+  from webui.server.app_factory import create_app
 
-  from webui.server.bridge.state_hub import start_state_hub
-  start_state_hub()
+  # Same factory as the device server (routes + dev routes + CORS/no-cache
+  # middleware + the periodic WS broadcast loop). Skipping the broadcast loop
+  # made the PC preview diverge from the device: state/panel pushes driven by
+  # external changes (params, hardwared, other clients) never arrived.
+  app = create_app()
 
   print(f"\n  openpilot webui PC 预览: http://{args.host}:{args.port}/\n")
   print("  说明: Mock Params + 模拟状态；在浏览器打开上方链接即可预览 UI。\n")

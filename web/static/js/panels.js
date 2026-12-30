@@ -408,6 +408,9 @@ let globalState = { started: false, engaged: false, is_offroad: true };
 let homeState = { paired: false };
 let onNavigateSubpanel = null;
 let deviceExtrasCache = null;
+let sunnylinkLive = null;
+let followingProfileUi = null;
+let egpuLiveKey = "";
 
 async function putParam(key, value, needsCycle = false, skipEffects = false, extra = null) {
   // Snapshot scroll position before any async work so it survives re-renders.
@@ -507,16 +510,19 @@ export function setGlobalState(st) {
   updateVehicleBrandCapabilities(st);
   syncMadsLimitedParams(st);
   updateSubpanelStates();
-  // Preview/driver-view state may change from the car GUI; refresh extras when
-  // on the device panel so dual-button labels (ENTER/EXIT) stay in sync.
+  // Preview/driver-view state may change from the car GUI; panel values push
+  // those into deviceExtrasCache, while these refresh the rows that depend on
+  // the live road state (button label/position/disabled) without a reload.
   if (currentPanelRef === "device") {
-    apiGet("/api/opui/device/extras").then((ex) => {
-      if (ex?.ok) deviceExtrasCache = ex;
-      refreshDualButtonRows();
-    });
-  } else {
-    refreshDualButtonRows();
+    updateAlwaysOffroadRow();
+    updateSafeModeRow();
+    updateDeviceLanguageRow();
+    updateDevicePairingCodeRow();
   }
+  if (currentPanelRef === "sunnylink") sunnylinkLive?.sync?.();
+  if (currentPanelRef === "cruise__following_profiles") followingProfileUi?.syncCapabilities?.();
+  if (currentPanelRef === "carrot__egpu") updateEgpuLive();
+  refreshDualButtonRows();
 }
 
 function refreshDualButtonRows() {
@@ -1167,6 +1173,13 @@ function firehoseStatusText(active) {
 
 export function applyPanelCustom(panelId, data) {
   if (!data?.ok) return;
+  if (panelId === "device") {
+    deviceExtrasCache = data;
+    applyDeviceExtrasToUi();
+  }
+  if (panelId === "sunnylink") {
+    sunnylinkLive?.applyStatus?.(data);
+  }
   if (panelId === "software") {
     applySoftwareCustom(data);
     updateSoftwareExtras(globalState);
@@ -1230,6 +1243,11 @@ export function applyPanelSync(data) {
   if (!data?.ok) return;
   panelDataRef = data;
   syncToggleLocksFromPanel();
+  // Custom panels keep their state rows outside the generic widget loop, so
+  // feed them the fresh param snapshot here (no reload needed).
+  if (data.custom === "device") applyDeviceValues(data.values);
+  else if (data.custom === "sunnylink") applySunnylinkValues(data.values);
+  else if (data.custom === "following_profile") applyFollowingProfileValues(data.values);
   if (data.custom === "software") {
     // The software panel's version/download/branch rows live outside the
     // widget DOM, so the value-patching path below never touches them —
@@ -1415,9 +1433,10 @@ function updateDualButtonRow(root, w) {
     if (cfg?.dynamic_button_label) {
       btn.textContent = t(resolveDualButtonLabel(cfg));
     }
+    let disabled = false;
     if (cfg?.toggle && cfg.param) {
       btn.classList.toggle("primary", paramIsOn(cfg.value));
-      if (cfg.param === "OnroadUploads") btn.disabled = btn.disabled || recordingUploadsDisabled();
+      if (cfg.param === "OnroadUploads") disabled = disabled || recordingUploadsDisabled();
     }
     if (cfg?.action === "onroad_preview" || cfg?.action === "driver_view") {
       const active = cfg.action === "onroad_preview"
@@ -1427,8 +1446,12 @@ function updateDualButtonRow(root, w) {
     }
     if (cfg?.offroad_only) {
       const isOnroadPreview = cfg.action === "onroad_preview";
-      btn.disabled = !offroad && !(isOnroadPreview && onroadPreview);
+      disabled = disabled || (!offroad && !(isOnroadPreview && onroadPreview));
     }
+    // Recompute from scratch so a gate that clears (RecordingMode back on,
+    // offroad again) re-enables a button that disabled itself earlier.
+    btn.disabled = disabled;
+    if (cfg?.hide_when_onroad) btn.hidden = !offroad;
   }
 }
 
@@ -1621,7 +1644,7 @@ export async function renderPanel(panelId, container, titleEl, options = {}) {
 
 async function renderDevicePanel(container, data, titleEl, options = {}) {
   const ex = await apiGet("/api/opui/device/extras");
-  deviceExtrasCache = ex.ok ? ex : null;
+  if (ex.ok) deviceExtrasCache = ex;
   let widgets = prunePanelWidgets([...(data.widgets || [])], data);
   widgets = widgets.filter((w) => {
     if (w.type === "dual_button") {
@@ -1632,70 +1655,234 @@ async function renderDevicePanel(container, data, titleEl, options = {}) {
     }
     return true;
   });
-  const aoWidget = widgets.find((w) => w.custom === "always_offroad");
-  if (aoWidget) {
-    widgets = widgets.filter((w) => w.custom !== "always_offroad");
-    const alwaysOffroad = !!deviceExtrasCache?.offroad_mode;
-    const powerIdx = widgets.findIndex((w) => w.type === "dual_button" && w.left?.action === "reboot");
-    if (powerIdx >= 0) {
-      widgets.splice(powerIdx, 0, { type: "separator", gap: 10 }, { type: "separator" });
-    }
-    const powerIdx2 = widgets.findIndex((w) => w.type === "dual_button" && w.left?.action === "reboot");
-    if (globalState.is_offroad && !alwaysOffroad && powerIdx2 >= 0) {
-      widgets.splice(powerIdx2, 0, aoWidget);
-    } else {
-      widgets.unshift(aoWidget);
-    }
-  }
+  widgets = placeAlwaysOffroadWidget(widgets);
   renderGenericPanel(container, { ...data, widgets });
+  applyDeviceExtrasToUi();
 }
 
-function renderAlwaysOffroadRow(active) {
+function alwaysOffroadActive() {
+  const ex = deviceExtrasCache || {};
+  return !!(ex.always_offroad || ex.offroad_mode || ex.offroad_requested);
+}
+
+function paintAlwaysOffroadButton(btn) {
+  if (!btn) return;
+  const active = alwaysOffroadActive();
+  btn.textContent = active ? t("Exit Always Offroad") : t("Enable Always Offroad");
+  btn.classList.toggle("primary", active);
+  btn.classList.toggle("danger", !active);
+}
+
+function placeAlwaysOffroadWidget(widgets) {
+  const ao = widgets.find((w) => w.custom === "always_offroad");
+  if (!ao) return widgets;
+  const rest = widgets.filter((w) => w !== ao);
+  if (globalState.is_offroad && !alwaysOffroadActive()) {
+    const powerIdx = rest.findIndex((w) => w.type === "dual_button"
+      && (w.left?.action === "reboot" || w.right?.action === "reboot"));
+    if (powerIdx >= 0) {
+      rest.splice(powerIdx, 0, ao);
+      return rest;
+    }
+  }
+  rest.unshift(ao);
+  return rest;
+}
+
+function updateAlwaysOffroadRow() {
+  const root = document.getElementById("panel-content");
+  if (!root) return;
+  const row = root.querySelector('[data-custom-row="always_offroad"]');
+  if (!row || row.parentElement !== root) return;
+  const active = alwaysOffroadActive();
+  paintAlwaysOffroadButton(row.querySelector("button"));
+  row.dataset.active = active ? "1" : "0";
+  // Position mirrors big UI device.py _update_state: parked and not active puts
+  // the button right above the power row; every other state keeps it on top.
+  const powerRow = root.querySelector('[data-power-row="1"]');
+  if (globalState.is_offroad && !active && powerRow && powerRow.parentElement === root) {
+    if (row.nextElementSibling !== powerRow) root.insertBefore(row, powerRow);
+  } else if (root.firstElementChild !== row) {
+    root.insertBefore(row, root.firstElementChild);
+  }
+}
+
+function paintSafeModeButton(btn) {
+  if (!btn) return;
+  const active = !!deviceExtrasCache?.safe_mode;
+  btn.textContent = active ? t("Exit Safe Mode") : t("Enable Safe Mode");
+  btn.classList.toggle("primary", active);
+  btn.classList.toggle("danger", !active);
+  btn.disabled = !globalState.is_offroad;
+}
+
+function updateSafeModeRow() {
+  const row = document.querySelector('#panel-content [data-custom-row="safe_mode"]');
+  if (!row) return;
+  paintSafeModeButton(row.querySelector("button"));
+}
+
+function renderAlwaysOffroadRow() {
   const row = document.createElement("div");
   row.className = "opui-dual-row opui-dual-row--single";
-  const label = active ? t("Exit Always Offroad") : t("Enable Always Offroad");
-  row.innerHTML = `<button type="button" class="opui-dual-btn ${active ? "primary" : "danger"}">${escapeHtml(label)}</button>`;
+  row.dataset.customRow = "always_offroad";
+  row.innerHTML = `<button type="button" class="opui-dual-btn danger"></button>`;
+  paintAlwaysOffroadButton(row.querySelector("button"));
   row.querySelector("button")?.addEventListener("click", async () => {
     if (globalState.engaged) {
       toast(t("Disengage to Enter Always Offroad Mode"));
       return;
     }
+    const active = alwaysOffroadActive();
     const msg = active
       ? t("Are you sure you want to exit Always Offroad mode?")
       : t("Are you sure you want to enter Always Offroad mode?");
     if (!(await showConfirm({ message: msg, confirmText: t("Confirm") }))) return;
     const res = await apiPut("/api/opui/params/OffroadModeRequested", { value: active ? "0" : "1" });
     if (res.ok) {
-      deviceExtrasCache = { ...(deviceExtrasCache || {}), offroad_mode: !active };
-      toast(label);
-      requestPanelRefresh();
-    } else toast(res.error || "Failed");
+      const next = !active;
+      deviceExtrasCache = {
+        ...(deviceExtrasCache || {}),
+        offroad_requested: next,
+        always_offroad: next || !!deviceExtrasCache?.offroad_mode,
+      };
+      applyDeviceExtrasToUi();
+      refreshDeviceExtrasNow();
+      toast(active ? t("Exit Always Offroad") : t("Enable Always Offroad"));
+    } else {
+      toast(res.error || "Failed");
+    }
   });
   return row;
 }
 
-function renderSafeModeRow(active) {
+function renderSafeModeRow() {
   const row = document.createElement("div");
   row.className = "opui-dual-row opui-dual-row--single";
-  const label = active ? t("Exit Safe Mode") : t("Enable Safe Mode");
-  row.innerHTML = `<button type="button" class="opui-dual-btn ${active ? "primary" : "danger"}">${escapeHtml(label)}</button>`;
+  row.dataset.customRow = "safe_mode";
+  row.innerHTML = `<button type="button" class="opui-dual-btn danger"></button>`;
+  paintSafeModeButton(row.querySelector("button"));
   row.querySelector("button")?.addEventListener("click", async () => {
+    if (!globalState.is_offroad) return;
     if (globalState.engaged) {
       toast(t("Disengage to Toggle Safe Mode"));
       return;
     }
+    await refreshDeviceExtrasNow();
+    const status = deviceExtrasCache?.safe_mode_status || {};
+    const reason = status.reason || "";
+    if (reason) {
+      await showConfirm({ message: t(reason), confirmText: t("OK"), single: true });
+      return;
+    }
+    const active = !!deviceExtrasCache?.safe_mode;
     const msg = active
-      ? t("Are you sure you want to exit Safe Mode? All settings will be restored.")
-      : t("Are you sure you want to enter Safe Mode? All current settings will be backed up and defaults restored.");
+      ? t("Undo Safe Mode and put back the values it replaced?")
+      : t("Safe Mode forces every driving knob this fork adds back to a conservative value and remembers what it replaced. Continue?");
     if (!(await showConfirm({ message: msg, confirmText: t("Confirm") }))) return;
     const res = await apiPost("/api/opui/action/safe_mode", { enable: !active });
     if (res.ok) {
-      deviceExtrasCache = { ...(deviceExtrasCache || {}), safe_mode: !active };
-      toast(label);
-      requestPanelRefresh();
-    } else toast(res.error || "Failed");
+      deviceExtrasCache = { ...(deviceExtrasCache || {}), safe_mode: !!res.safe_mode };
+      applyDeviceExtrasToUi();
+      refreshDeviceExtrasNow();
+      if (res.safe_mode) {
+        await showConfirm({
+          message: t("Safe Mode is on. Reboot so every process picks up the forced values."),
+          confirmText: t("OK"),
+          single: true,
+        });
+      }
+    } else if (res.reason || res.error) {
+      await showConfirm({ message: t(res.reason || res.error), confirmText: t("OK"), single: true });
+    }
   });
   return row;
+}
+
+function applyDeviceExtrasToUi() {
+  if (currentPanelRef !== "device") return;
+  updateAlwaysOffroadRow();
+  updateSafeModeRow();
+  updateDeviceLanguageRow();
+  updateDevicePairingCodeRow();
+  refreshDualButtonRows();
+}
+
+function applyDeviceValues(values) {
+  if (!values) return;
+  const cache = { ...(deviceExtrasCache || {}) };
+  let touched = false;
+  const has = (k) => Object.prototype.hasOwnProperty.call(values, k);
+  if (has("OffroadMode")) { cache.offroad_mode = paramIsOn(values.OffroadMode); touched = true; }
+  if (has("OffroadModeRequested")) { cache.offroad_requested = paramIsOn(values.OffroadModeRequested); touched = true; }
+  if (has("OffroadMode") || has("OffroadModeRequested")) {
+    cache.always_offroad = !!(cache.offroad_mode || cache.offroad_requested);
+  }
+  if (has("SafeMode")) { cache.safe_mode = paramIsOn(values.SafeMode); touched = true; }
+  if (has("IsOnroadPreview")) { cache.onroad_preview = paramIsOn(values.IsOnroadPreview); touched = true; }
+  if (has("IsDriverViewEnabled")) { cache.driver_view_enabled = paramIsOn(values.IsDriverViewEnabled); touched = true; }
+  if (touched) deviceExtrasCache = cache;
+  applyDeviceExtrasToUi();
+}
+
+async function refreshDeviceExtrasNow() {
+  try {
+    const ex = await apiGet("/api/opui/device/extras");
+    if (ex?.ok) deviceExtrasCache = ex;
+  } catch {}
+  applyDeviceExtrasToUi();
+}
+
+function renderPairingCodeRow() {
+  const row = document.createElement("div");
+  row.className = "opui-sp-row";
+  row.dataset.customRow = "device_pairing_code";
+  const desc = "Code you type into the sunnyconf app to pair a device over Wi-Fi. Leave empty to disable pairing.";
+  row.innerHTML = `
+    <div class="opui-sp-row-text">
+      <div class="opui-sp-row-title">${escapeHtml(t("Sunnyconf Pairing Code"))}</div>
+    </div>
+    <button type="button" class="opui-btn opui-btn--action">${escapeHtml(t(deviceExtrasCache?.pairing_code_set ? "CHANGE" : "SET"))}</button>`;
+  bindRowExpand(row, { desc: t(desc) });
+  row.querySelector("button")?.addEventListener("click", async () => {
+    const cur = await apiGet("/api/opui/params/SunnyconfPairingCode").catch(() => null);
+    const currentVal = cur?.ok ? String(cur.value || "") : "";
+    const val = await showTextInput({
+      title: t("Sunnyconf Pairing Code"),
+      value: currentVal,
+      password: true,
+      maxLen: 128,
+      placeholder: t("Enter this code in the sunnyconf app to pair a device"),
+    });
+    if (val == null) return;
+    const next = String(val).trim();
+    const res = await putParam("SunnyconfPairingCode", next);
+    if (res.ok) {
+      toast(t("Saved"));
+      deviceExtrasCache = { ...(deviceExtrasCache || {}), pairing_code_set: !!next };
+      updateDevicePairingCodeRow();
+    } else {
+      toast(res.error || t("Save failed"));
+    }
+  });
+  return row;
+}
+
+function updateDevicePairingCodeRow() {
+  const row = document.querySelector('#panel-content [data-custom-row="device_pairing_code"]');
+  if (!row) return;
+  const btn = row.querySelector("button");
+  if (btn) btn.textContent = t(deviceExtrasCache?.pairing_code_set ? "CHANGE" : "SET");
+}
+
+function updateDeviceLanguageRow() {
+  const row = document.querySelector('#panel-content [data-custom-row="device_language"]');
+  if (!row) return;
+  const el = row.querySelector("[data-device-lang]");
+  if (!el) return;
+  const current = deviceExtrasCache?.languages?.find((l) => l.id === deviceExtrasCache?.current_language);
+  el.textContent = current ? current.label : "";
+  el.hidden = !current;
 }
 
 function prunePanelWidgets(widgets, panelData) {
@@ -1857,18 +2044,13 @@ function renderWidget(w, panelData) {
     if (w.custom === "params_backup") return renderParamsBackupRow();
     if (w.custom === "chestnut_status") return renderChestnutStatusRow();
     if (w.custom === "device_language") return renderLanguageRow();
+    if (w.custom === "device_pairing_code") return renderPairingCodeRow();
     if (w.custom === "stream_headless_mode") return renderStreamHeadlessModeRow(w);
     if (w.custom === "stream_preview_quality") return renderStreamPreviewQualityRow(w);
     if (w.custom === "stream_webcodecs") return renderStreamWebcodecsRow();
     if (w.custom === "stream_diagnostics") return renderStreamDiagnosticsRow();
-    if (w.custom === "always_offroad") {
-      const active = !!deviceExtrasCache?.offroad_mode;
-      return renderAlwaysOffroadRow(active);
-    }
-    if (w.custom === "safe_mode") {
-      const active = !!deviceExtrasCache?.safe_mode;
-      return renderSafeModeRow(active);
-    }
+    if (w.custom === "always_offroad") return renderAlwaysOffroadRow();
+    if (w.custom === "safe_mode") return renderSafeModeRow();
     if (w.custom === "jetlink_link") return null; // superseded by the accelerator row in the models renderer
     if (w.custom === "webui_update") return renderWebUiUpdateRow();
     if (w.custom === "carrot_navi_debug") return renderCarrotNaviDebugRow(w);
@@ -2586,8 +2768,8 @@ function renderDualButtonRow(w) {
       const enabled = offroad || (isOnroadPreview && deviceExtrasCache?.onroad_preview);
       if (!enabled) btn.disabled = true;
     }
-    if (side.hide_when_onroad && !offroad) {
-      return null;
+    if (side.hide_when_onroad) {
+      btn.hidden = !offroad;
     }
     return btn;
   };
@@ -4087,6 +4269,7 @@ async function renderEgpuPanel(container, data) {
 
   const st = globalState?.device?.egpu_state;
   const state = st?.state || "gray";
+  egpuLiveKey = `${state}|${globalState?.device?.chestnutPresent ? 1 : 0}`;
 
   // Header
   const header = document.createElement("div");
@@ -4146,6 +4329,15 @@ async function renderEgpuPanel(container, data) {
     section.appendChild(row);
   }
   root.appendChild(section);
+}
+
+function updateEgpuLive() {
+  if (currentPanelRef !== "carrot__egpu") return;
+  const st = globalState?.device?.egpu_state;
+  const key = `${st?.state || "gray"}|${globalState?.device?.chestnutPresent ? 1 : 0}`;
+  if (key === egpuLiveKey) return;
+  egpuLiveKey = key;
+  window.dispatchEvent(new CustomEvent("opui:refresh-panel"));
 }
 
 async function renderTripsPanel(container, data) {
@@ -5750,11 +5942,12 @@ function renderStreamDiagnosticsRow() {
 function renderLanguageRow() {
   const row = document.createElement("div");
   row.className = "opui-sp-row";
+  row.dataset.customRow = "device_language";
   const current = deviceExtrasCache?.languages?.find((l) => l.id === deviceExtrasCache?.current_language);
   row.innerHTML = `
     <div class="opui-sp-row-text">
       <div class="opui-sp-row-title">${escapeHtml(t("Change Language"))}</div>
-      ${current ? `<div class="opui-sp-row-desc">${escapeHtml(current.label)}</div>` : ""}
+      <div class="opui-sp-row-desc" data-device-lang ${current ? "" : "hidden"}>${current ? escapeHtml(current.label) : ""}</div>
     </div>
     <button type="button" class="opui-btn opui-btn--action">${escapeHtml(t("CHANGE"))}</button>`;
   row.querySelector("button")?.addEventListener("click", async () => {
@@ -5789,6 +5982,7 @@ function appendSpSeparator(container) {
   sep.className = "opui-sp-separator";
   sep.setAttribute("aria-hidden", "true");
   container.appendChild(sep);
+  return sep;
 }
 
 function createSunnylinkActionRow({ title, desc, buttonText, valueText, valueColor, disabled, onClick }) {
@@ -5804,7 +5998,7 @@ function createSunnylinkActionRow({ title, desc, buttonText, valueText, valueCol
       ${valueText ? `<span class="opui-row-value" style="${valueColor ? `color:${valueColor}` : ""}">${escapeHtml(valueText)}</span>` : ""}
       <button type="button" class="opui-btn opui-btn--action" ${disabled ? "disabled" : ""}>${escapeHtml(buttonText)}</button>
     </div>`;
-  if (!disabled) row.querySelector("button")?.addEventListener("click", onClick);
+  if (onClick) row.querySelector("button")?.addEventListener("click", onClick);
   return row;
 }
 
@@ -5900,6 +6094,7 @@ async function renderFollowingProfilePanel(container, data) {
     return;
   }
 
+  const sel = { ...(fp.selection || {}) };
   const enabledRow = createSpToggle({
     param: "LongitudinalFollowingProfileEnabled",
     label: t("Custom Following Profiles"),
@@ -5907,26 +6102,35 @@ async function renderFollowingProfilePanel(container, data) {
     value: fp.enabled ? "1" : "0",
     stacked: false,
   }, {}, globalState, paramHandlers);
+  enabledRow.dataset.param = "LongitudinalFollowingProfileEnabled";
+  enabledRow.dataset.widget = "bool";
+  enabledRow.dataset.capability = "longitudinal";
   container.appendChild(enabledRow);
   appendSpSeparator(container);
 
-  const personalityLabels = { aggressive: t("Aggressive"), standard: t("Standard"), relaxed: t("Relaxed") };
-  const presetLabels = { close: t("Close"), medium: t("Medium"), far: t("Far") };
-  const rowTitles = {
-    aggressive: t("Aggressive personality preset"),
-    standard: t("Standard personality preset"),
-    relaxed: t("Relaxed personality preset"),
+  const personalityTitles = {
+    aggressive: t("Aggressive Personality"),
+    standard: t("Standard Personality"),
+    relaxed: t("Relaxed Personality"),
   };
+  const personalityDescs = {
+    aggressive: t("Preset used for the aggressive driving personality: close (1.25 s -> 1.0 s), medium (1.45 s -> 1.2 s) or far (1.6 s -> 1.4 s), low speed -> highway speed."),
+    standard: t("Preset used for the standard driving personality: close (1.25 s -> 1.0 s), medium (1.45 s -> 1.2 s) or far (1.6 s -> 1.4 s), low speed -> highway speed."),
+    relaxed: t("Preset used for the relaxed driving personality: close (1.25 s -> 1.0 s), medium (1.45 s -> 1.2 s) or far (1.6 s -> 1.4 s), low speed -> highway speed."),
+  };
+  const presetLabels = { close: t("Close"), medium: t("Medium"), far: t("Far") };
   const presets = fp.presets || Object.keys(presetLabels);
+  const presetBlocks = [];
 
-  for (const personality of Object.keys(personalityLabels)) {
+  for (const personality of Object.keys(personalityTitles)) {
     const row = document.createElement("div");
     row.className = "opui-sp-row opui-sp-row--stacked opui-sp-row--segmented";
     row.dataset.param = "LongitudinalFollowingProfile." + personality;
+    row.dataset.fpRow = personality;
 
     const text = document.createElement("div");
     text.className = "opui-sp-row-text";
-    text.innerHTML = `<div class="opui-sp-row-title">${escapeHtml(rowTitles[personality])}</div>`;
+    text.innerHTML = `<div class="opui-sp-row-title">${escapeHtml(personalityTitles[personality])}</div>`;
 
     const group = document.createElement("div");
     group.className = "opui-multi-btn-group";
@@ -5934,6 +6138,7 @@ async function renderFollowingProfilePanel(container, data) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.textContent = presetLabels[preset] || preset;
+      btn.dataset.preset = preset;
       btn.classList.toggle("selected", sel[personality] === preset);
       btn.addEventListener("click", async () => {
         const res = await apiPut("/api/opui/following-profile", { selection: { [personality]: preset } });
@@ -5948,15 +6153,83 @@ async function renderFollowingProfilePanel(container, data) {
     }
     row.appendChild(text);
     row.appendChild(group);
+    bindRowExpand(row, { desc: personalityDescs[personality] });
     container.appendChild(row);
-    appendSpSeparator(container);
+    const sep = appendSpSeparator(container);
+    presetBlocks.push({ row, sep });
   }
+
+  const applyEnabled = (on) => {
+    for (const { row, sep } of presetBlocks) {
+      row.hidden = !on;
+      sep.hidden = !on;
+    }
+  };
+  const syncCapabilities = () => {
+    const hasLong = globalState?.has_longitudinal_control !== false;
+    const input = enabledRow.querySelector("input");
+    const label = enabledRow.querySelector(".opui-sp-toggle");
+    if (input) input.disabled = !hasLong;
+    label?.classList.toggle("disabled", !hasLong);
+    for (const { row } of presetBlocks) {
+      row.querySelectorAll("button").forEach((b) => { b.disabled = !hasLong; });
+    }
+  };
+  enabledRow.querySelector("input")?.addEventListener("change", (ev) => {
+    applyEnabled(!!ev.target.checked);
+  });
+
+  followingProfileUi = {
+    applyValues: (values) => {
+      if (!values) return;
+      if (Object.prototype.hasOwnProperty.call(values, "LongitudinalFollowingProfileEnabled")) {
+        const on = paramIsOn(values.LongitudinalFollowingProfileEnabled);
+        const input = enabledRow.querySelector("input");
+        const label = enabledRow.querySelector(".opui-sp-toggle");
+        if (input) input.checked = on;
+        label?.classList.toggle("on", on);
+        applyEnabled(on);
+      }
+      if (Object.prototype.hasOwnProperty.call(values, "LongitudinalFollowingProfile")) {
+        const raw = values.LongitudinalFollowingProfile;
+        if (raw) {
+          try {
+            const doc = JSON.parse(typeof raw === "string" ? raw : JSON.stringify(raw));
+            if (doc && typeof doc === "object") {
+              for (const { row } of presetBlocks) {
+                const personality = row.dataset.fpRow;
+                const preset = doc[personality]?.preset;
+                if (!preset) continue;
+                sel[personality] = preset;
+                row.querySelectorAll("button").forEach((b) => {
+                  b.classList.toggle("selected", b.dataset.preset === preset);
+                });
+              }
+            }
+          } catch {}
+        }
+      }
+    },
+    syncCapabilities,
+  };
+  applyEnabled(!!fp.enabled);
+  syncCapabilities();
+}
+
+function applyFollowingProfileValues(values) {
+  followingProfileUi?.applyValues?.(values);
 }
 
 async function renderSunnylinkPanel(container, data) {
   const gen = beginPanelRender();
   container.innerHTML = "";
-  const values = { ...(data.values || {}) };
+  const live = {
+    values: { ...(data.values || {}) },
+    phase: "idle",
+    progress: 0,
+    status: null,
+  };
+  const values = live.values;
   const offroad = globalState.is_offroad;
   const slEnabled = paramIsOn(values.SunnylinkEnabled);
   const childDisabled = !slEnabled;
@@ -5981,8 +6254,9 @@ async function renderSunnylinkPanel(container, data) {
     offroad_only: true,
   }, `${t("Dongle ID")}: ${values.SunnylinkDongleId || t("N/A")}`, !offroad, sl);
   enabledRow.dataset.slMaster = "1";
-  enabledRow.querySelector("input")?.addEventListener("change", () => {
-    updateSunnylinkHeaderDesc(hdr, !!enabledRow.querySelector("input")?.checked);
+  enabledRow.querySelector("input")?.addEventListener("change", (ev) => {
+    live.values.SunnylinkEnabled = ev.target.checked ? "1" : "0";
+    live.sync?.();
   });
   container.appendChild(enabledRow);
   appendSpSeparator(container);
@@ -5995,7 +6269,7 @@ async function renderSunnylinkPanel(container, data) {
     valueColor: "#808080",
     disabled: childDisabled,
     onClick: async () => {
-      if (!(await ensureSunnylinkDongleRegistered(values.SunnylinkDongleId))) return;
+      if (!(await ensureSunnylinkDongleRegistered(live.values.SunnylinkDongleId))) return;
       const res = await apiGet("/api/opui/sunnylink/pair?mode=sponsor");
       if (!res.ok) { toast(res.error || t("Failed")); return; }
       await showQrPair({ title: t("Sponsor sunnylink"), url: res.url, qrDataUrl: res.qr_data_url });
@@ -6011,7 +6285,7 @@ async function renderSunnylinkPanel(container, data) {
     buttonText: t("Not Paired"),
     disabled: childDisabled,
     onClick: async () => {
-      if (!(await ensureSunnylinkDongleRegistered(values.SunnylinkDongleId))) return;
+      if (!(await ensureSunnylinkDongleRegistered(live.values.SunnylinkDongleId))) return;
       const res = await apiGet("/api/opui/sunnylink/pair?mode=pair");
       if (!res.ok) { toast(res.error || t("Failed")); return; }
       await showQrPair({
@@ -6037,6 +6311,9 @@ async function renderSunnylinkPanel(container, data) {
     offroad_only: false,
   }, "", childDisabled, sl);
   uploaderRow.dataset.slUploader = "1";
+  uploaderRow.querySelector("input")?.addEventListener("change", (ev) => {
+    live.values.EnableSunnylinkUploader = ev.target.checked ? "1" : "0";
+  });
   container.appendChild(uploaderRow);
   appendSpSeparator(container);
 
@@ -6112,9 +6389,81 @@ async function renderSunnylinkPanel(container, data) {
     }, 1500);
   };
 
+  const refreshSunnylinkButtons = () => {
+    const phase = live.phase || "idle";
+    const progress = live.progress || 0;
+    const canUse = paramIsOn(live.values.SunnylinkEnabled) && !!globalState.is_offroad && !globalState.started;
+    if (backupBtnEl) {
+      if (phase === "backing_up") {
+        backupBtnEl.disabled = true;
+        backupBtnEl.textContent = `${t("Backing up")} ${progress}%`;
+      } else if (phase === "backup_failed") {
+        backupBtnEl.disabled = !canUse;
+        backupBtnEl.textContent = t("Backup Failed");
+      } else {
+        backupBtnEl.disabled = !canUse || phase === "restoring";
+        backupBtnEl.textContent = t("Backup Settings");
+      }
+    }
+    if (restoreBtnEl) {
+      if (phase === "restoring") {
+        restoreBtnEl.disabled = true;
+        restoreBtnEl.textContent = `${t("Restoring")} ${progress}%`;
+      } else if (phase === "restore_failed") {
+        restoreBtnEl.disabled = !canUse;
+        restoreBtnEl.textContent = t("Restore Failed");
+      } else {
+        restoreBtnEl.disabled = !canUse || phase === "backing_up";
+        restoreBtnEl.textContent = t("Restore Settings");
+      }
+    }
+  };
+
+  live.sync = () => {
+    if (!enabledRow.isConnected) return;
+    const enabled = paramIsOn(live.values.SunnylinkEnabled);
+    const isOffroad = !!globalState.is_offroad;
+    const masterInput = enabledRow.querySelector("input");
+    const masterLabel = enabledRow.querySelector(".opui-sp-toggle");
+    if (masterInput) masterInput.disabled = !isOffroad;
+    masterLabel?.classList.toggle("disabled", !isOffroad);
+    const upInput = uploaderRow.querySelector("input");
+    const upLabel = uploaderRow.querySelector(".opui-sp-toggle");
+    if (upInput) upInput.disabled = !enabled;
+    upLabel?.classList.toggle("disabled", !enabled);
+    for (const row of [sponsorRow, pairRow]) {
+      row.classList.toggle("opui-sp-row--disabled", !enabled);
+      const btn = row.querySelector("button");
+      if (btn) btn.disabled = !enabled;
+    }
+    updateSunnylinkHeaderDesc(hdr, enabled);
+    refreshSunnylinkButtons();
+  };
+
+  live.setValues = (next) => {
+    if (!next) return;
+    live.values = { ...live.values, ...next };
+    if (enabledRow.isConnected) {
+      const enabled = paramIsOn(live.values.SunnylinkEnabled);
+      const masterInput = enabledRow.querySelector("input");
+      const masterLabel = enabledRow.querySelector(".opui-sp-toggle");
+      if (masterInput) masterInput.checked = enabled;
+      masterLabel?.classList.toggle("on", enabled);
+      const upOn = paramIsOn(live.values.EnableSunnylinkUploader);
+      const upInput = uploaderRow.querySelector("input");
+      const upLabel = uploaderRow.querySelector(".opui-sp-toggle");
+      if (upInput) upInput.checked = upOn;
+      upLabel?.classList.toggle("on", upOn);
+      const dongleEl = enabledRow.querySelector(".opui-sunnylink-dongle");
+      if (dongleEl) dongleEl.textContent = `${t("Dongle ID")}: ${live.values.SunnylinkDongleId || t("N/A")}`;
+    }
+    live.sync();
+  };
+
   const applySunnylinkStatus = async (status) => {
     if (!status?.ok) return;
-    const dongleId = status.dongle_id || values.SunnylinkDongleId || t("N/A");
+    live.status = status;
+    const dongleId = status.dongle_id || live.values.SunnylinkDongleId || t("N/A");
     const dongleEl = enabledRow.querySelector(".opui-sunnylink-dongle");
     if (dongleEl) dongleEl.textContent = `${t("Dongle ID")}: ${dongleId}`;
 
@@ -6132,7 +6481,10 @@ async function renderSunnylinkPanel(container, data) {
     const bm = status.backup || {};
     const phase = bm.phase || bm.status || "idle";
     const progress = Math.round(bm.progress || 0);
-    const canUse = slEnabled && offroad && !globalState.started;
+    const wasBackupBusy = backupBusy;
+    const wasRestoreBusy = restoreBusy;
+    live.phase = phase;
+    live.progress = progress;
 
     backupSlot.innerHTML = "";
     if (phase === "backing_up" || phase === "restoring") {
@@ -6143,45 +6495,20 @@ async function renderSunnylinkPanel(container, data) {
       appendSpSeparator(backupSlot);
     }
 
-    if (backupBtnEl) {
-      if (phase === "backing_up") {
-        backupBtnEl.disabled = true;
-        backupBtnEl.textContent = `${t("Backing up")} ${progress}%`;
-      } else if (phase === "backup_failed") {
-        backupBtnEl.disabled = !canUse;
-        backupBtnEl.textContent = t("Backup Failed");
-        backupBusy = false;
-      } else {
-        backupBtnEl.disabled = !canUse || phase === "restoring";
-        backupBtnEl.textContent = t("Backup Settings");
-        if (phase !== "backing_up") backupBusy = false;
-      }
+    if (phase === "backup_done" || phase === "backup_failed") backupBusy = false;
+    if (phase === "restore_done" || phase === "restore_failed") restoreBusy = false;
+    refreshSunnylinkButtons();
+
+    if (phase === "restore_failed" && !notifiedRestoreFail) {
+      notifiedRestoreFail = true;
+      await showConfirm({
+        message: t("Unable to restore the settings, try again later."),
+        confirmText: t("OK"),
+        single: true,
+      });
     }
 
-    if (restoreBtnEl) {
-      if (phase === "restoring") {
-        restoreBtnEl.disabled = true;
-        restoreBtnEl.textContent = `${t("Restoring")} ${progress}%`;
-      } else if (phase === "restore_failed") {
-        restoreBtnEl.disabled = !canUse;
-        restoreBtnEl.textContent = t("Restore Failed");
-        restoreBusy = false;
-        if (!notifiedRestoreFail) {
-          notifiedRestoreFail = true;
-          await showConfirm({
-            message: t("Unable to restore the settings, try again later."),
-            confirmText: t("OK"),
-            single: true,
-          });
-        }
-      } else {
-        restoreBtnEl.disabled = !canUse || phase === "backing_up";
-        restoreBtnEl.textContent = t("Restore Settings");
-        if (phase !== "restoring") restoreBusy = false;
-      }
-    }
-
-    if (phase === "backup_done" && backupBusy && !notifiedBackupDone) {
+    if (phase === "backup_done" && wasBackupBusy && !notifiedBackupDone) {
       notifiedBackupDone = true;
       backupBusy = false;
       await showConfirm({
@@ -6191,7 +6518,7 @@ async function renderSunnylinkPanel(container, data) {
       });
     }
 
-    if (phase === "restore_done" && restoreBusy && !notifiedRestoreDone) {
+    if (phase === "restore_done" && wasRestoreBusy && !notifiedRestoreDone) {
       notifiedRestoreDone = true;
       restoreBusy = false;
       const ok = await showConfirm({
@@ -6208,6 +6535,10 @@ async function renderSunnylinkPanel(container, data) {
       startSunnylinkPoll();
     }
   };
+  live.applyStatus = (status) => {
+    applySunnylinkStatus(status).then(() => live.sync());
+  };
+  sunnylinkLive = live;
 
   Object.assign(sl, await slStatusPromise);
   if (panelRenderStale(gen)) return;
@@ -6217,6 +6548,16 @@ async function renderSunnylinkPanel(container, data) {
     restoreBusy = sl.backup.phase === "restoring";
     startSunnylinkPoll();
   }
+  live.sync();
+}
+
+function applySunnylinkValues(values) {
+  if (!values) return;
+  const upd = {};
+  for (const k of ["SunnylinkEnabled", "EnableSunnylinkUploader", "SunnylinkDongleId"]) {
+    if (Object.prototype.hasOwnProperty.call(values, k)) upd[k] = values[k];
+  }
+  sunnylinkLive?.setValues?.(upd);
 }
 
 async function renderStoragePanel(container, opts = {}) {

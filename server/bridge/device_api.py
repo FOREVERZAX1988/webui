@@ -160,23 +160,97 @@ def regulatory_html() -> dict[str, Any]:
     return {"ok": False, "error": str(exc)}
 
 
+def _param_text(p, key: str) -> str:
+  try:
+    value = p.get(key)
+  except Exception:
+    return ""
+  if value is None:
+    return ""
+  if isinstance(value, (bytes, bytearray)):
+    try:
+      return bytes(value).decode("utf-8", errors="replace")
+    except Exception:
+      return ""
+  return str(value)
+
+
+def _always_offroad(p) -> bool:
+  """Big UI ui_state.always_offroad: applied or pending request (hardwared applies it)."""
+  try:
+    return bool(p.get_bool("OffroadMode") or p.get_bool("OffroadModeRequested"))
+  except Exception:
+    return False
+
+
+def safe_mode_snapshot(p, *, dev_pc: bool = False) -> tuple[bool, dict[str, Any]]:
+  """Mirror Big UI safe_mode_runtime.safe_mode_status for the settings row.
+
+  Returns (is_safe_mode, {active, reason, canEnter, canRestore}).  The reason is
+  the same wording the guarded transition uses, so the row and the action
+  cannot disagree about when Safe Mode may be toggled.
+  """
+  fallback = {"active": False, "reason": "", "canEnter": True, "canRestore": False}
+  try:
+    from openpilot.sunnypilot.common.safe_mode_runtime import is_safe_mode, safe_mode_status
+  except Exception:
+    try:
+      active = bool(p.get_bool("SafeMode"))
+    except Exception:
+      active = False
+    fallback.update({"active": active, "canEnter": not active, "canRestore": active})
+    return active, fallback
+  try:
+    kwargs: dict[str, Any] = {}
+    if dev_pc:
+      try:
+        from webui.dev.mock_runtime import SIM
+        started = bool(SIM.get("started"))
+        kwargs = {"is_onroad": started, "is_offroad": not started}
+      except Exception:
+        pass
+    status = safe_mode_status(p, **kwargs)
+    active = bool(status.get("active", is_safe_mode(p)))
+    return active, {
+      "active": active,
+      "reason": status.get("reason") or "",
+      "canEnter": bool(status.get("canEnter")),
+      "canRestore": bool(status.get("canRestore")),
+    }
+  except Exception:
+    try:
+      active = bool(is_safe_mode(p))
+    except Exception:
+      active = False
+    fallback.update({"active": active, "canEnter": not active, "canRestore": active})
+    return active, fallback
+
+
 def device_extras() -> dict[str, Any]:
+  dev_pc = os.environ.get("WEBUI_DEV_PC") == "1"
   try:
     from openpilot.common.params import Params
     p = Params()
     lang = _normalize_lang_id(str(p.get("LanguageSetting") or "en"))
     offroad_mode = p.get_bool("OffroadMode")
+    offroad_requested = p.get_bool("OffroadModeRequested")
+    always_offroad = bool(offroad_mode or offroad_requested)
+    safe_mode, safe_status = safe_mode_snapshot(p, dev_pc=dev_pc)
+    pairing_code_set = bool(_param_text(p, "SunnyconfPairingCode").strip())
   except Exception:
+    p = None
     lang = "en"
     offroad_mode = False
+    offroad_requested = False
+    always_offroad = False
+    safe_mode = False
+    safe_status = {"active": False, "reason": "", "canEnter": True, "canRestore": False}
+    pairing_code_set = False
 
-  if os.environ.get("WEBUI_DEV_PC") == "1":
+  if dev_pc:
     try:
-      from openpilot.common.params import Params
-
-      p = Params()
-      driver_view_enabled = p.get_bool("IsDriverViewEnabled")
-      onroad_preview = p.get_bool("IsOnroadPreview")
+      driver_view_enabled = p.get_bool("IsDriverViewEnabled") if p is not None else False
+      onroad_preview = p.get_bool("IsOnroadPreview") if p is not None else False
     except Exception:
       driver_view_enabled = False
       onroad_preview = False
@@ -194,12 +268,16 @@ def device_extras() -> dict[str, Any]:
       "current_language": _normalize_lang_id(lang),
       "driver_camera_available": True,
       "offroad_mode": offroad_mode,
+      "offroad_requested": offroad_requested,
+      "always_offroad": always_offroad,
       "dev_pc": True,
       "headless": is_headless_mode(),
       "driver_view_enabled": driver_view_enabled,
       "onroad_preview": onroad_preview,
       "chestnut": chestnut_snapshot(),
-      "safe_mode": False,
+      "safe_mode": safe_mode,
+      "safe_mode_status": safe_status,
+      "pairing_code_set": pairing_code_set,
     }
   try:
     from openpilot.common.params import Params
@@ -214,11 +292,15 @@ def device_extras() -> dict[str, Any]:
       "current_language": lang,
       "driver_camera_available": True,
       "offroad_mode": p.get_bool("OffroadMode"),
+      "offroad_requested": p.get_bool("OffroadModeRequested"),
+      "always_offroad": _always_offroad(p),
       "headless": is_headless_mode(),
       "driver_view_enabled": p.get_bool("IsDriverViewEnabled"),
       "onroad_preview": p.get_bool("IsOnroadPreview"),
       "chestnut": chestnut_snapshot(),
-      "safe_mode": p.get_bool("SafeMode"),
+      "safe_mode": safe_mode,
+      "safe_mode_status": safe_status,
+      "pairing_code_set": pairing_code_set,
     }
   except Exception as exc:
     return {"ok": False, "error": str(exc)}
