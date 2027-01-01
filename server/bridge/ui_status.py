@@ -20,18 +20,11 @@ log = logging.getLogger("webui.ui_status")
 def derive_engaged(sm: Any, started: bool) -> bool:
   if not started:
     return False
-  ss = sm["selfdriveState"]
-  enabled = bool(getattr(ss, "enabled", False))
-  if sm.valid.get("selfdriveStateSP"):
-    try:
-      return enabled or bool(sm["selfdriveStateSP"].mads.enabled)
-    except Exception:
-      pass
-  return enabled
+  return derive_ui_status(sm) in ("engaged", "lat_only", "long_only")
 
 
 def _status_native_machine(sm: Any, ss: Any, ss_sp: Any) -> str:
-  """Mirror of openpilot/selfdrive/ui/sunnypilot/ui_state.py UIStateSP.update_status."""
+  """Mirror of openpilot/sunnypilot/selfdrive/ui/engagement.py engagement_status."""
   from openpilot.cereal import custom
   from openpilot.cereal import log as capnp_log
 
@@ -41,6 +34,9 @@ def _status_native_machine(sm: Any, ss: Any, ss_sp: Any) -> str:
   state = ss.state
   mads = ss_sp.mads
   mads_state = mads.state
+  # Held by the car's own lane keep (mads.py update_stock_lkas): reads as lateral off.
+  mads_lateral_held = bool(getattr(getattr(ss_sp, "zoompilot", None), "madsLateralHeld", False))
+  mads_enabled = mads.enabled and not mads_lateral_held
 
   if state == OpenpilotState.preEnabled:
     return "override"
@@ -55,6 +51,9 @@ def _status_native_machine(sm: Any, ss: Any, ss_sp: Any) -> str:
       except TypeError:
         pass
 
+  if mads_lateral_held:
+    return "long_only" if ss.enabled else "disengaged"
+
   if mads_state in (MADSState.paused, MADSState.overriding):
     return "override"
 
@@ -62,13 +61,13 @@ def _status_native_machine(sm: Any, ss: Any, ss_sp: Any) -> str:
   if not mads.available:
     return "engaged" if ss.enabled else "disengaged"
 
-  if not mads.enabled and not ss.enabled:
+  if not mads_enabled and not ss.enabled:
     return "disengaged"
 
-  if mads.enabled and ss.enabled:
+  if mads_enabled and ss.enabled:
     return "engaged"
 
-  if mads.enabled:
+  if mads_enabled:
     return "lat_only"
 
   if ss.enabled:
