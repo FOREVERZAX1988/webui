@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 from typing import Any
@@ -127,6 +128,21 @@ def _home_model_name() -> str:
   return ""
 
 
+def _notification_image() -> str:
+  """Full-width home notification image (native layouts/home.py:211-212)."""
+  try:
+    from openpilot.common.params import Params
+    raw = Params().get("Notifications")
+    if not raw:
+      return ""
+    items = json.loads(raw) if isinstance(raw, str) else raw
+    if isinstance(items, list) and items and isinstance(items[0], dict):
+      return str(items[0].get("image") or "")
+  except Exception:
+    pass
+  return ""
+
+
 def snapshot_home_core(*, started: bool | None = None) -> dict[str, Any]:
   """Fast home snapshot — Params + cached gate only."""
   if os.environ.get("WEBUI_DEV_PC") == "1":
@@ -157,6 +173,7 @@ def snapshot_home_core(*, started: bool | None = None) -> dict[str, Any]:
       "ok": True,
       "brand": "zoompilot",
       "home_model_name": _home_model_name(),
+      "notifications_image": _notification_image(),
       "paired": prime_info["paired"],
       "prime": prime_info["prime"],
       "experimental_mode": experimental,
@@ -204,6 +221,7 @@ def _mock_home() -> dict[str, Any]:
     "dev_pc": True,
     "brand": "zoompilot",
     "home_model_name": str(SIM.get("home_model_name", "")),
+    "notifications_image": str(SIM.get("notifications_image", "")),
     "paired": paired,
     "prime": paired,
     "experimental_mode": True,

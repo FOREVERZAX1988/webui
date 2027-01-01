@@ -57,30 +57,7 @@ export function updateHomeScreen(home) {
   renderStartupBlockers(home);
   renderHomeView(home);
 
-  const expBanner = document.getElementById("home-exp-banner");
-  if (expBanner && homeView === "home") {
-    expBanner.hidden = false;
-    expBanner.classList.toggle("opui-home-exp--experimental", !!home.experimental_mode);
-    expBanner.classList.toggle("opui-home-exp--chill", !home.experimental_mode);
-    const icon = expBanner.querySelector(".opui-home-exp-icon");
-    if (icon) {
-      icon.src = assetUrl(home.experimental_mode
-        ? "selfdrive/assets/icons/experimental_grey.png"
-        : "selfdrive/assets/icons/couch.png");
-      // the trimmed asset tree may not ship these icons; hide instead of
-      // retrying every frame (each failed load re-fired this handler)
-      icon.onerror = () => { icon.hidden = true; };
-      icon.onload = () => { icon.hidden = false; };
-    }
-    const label = expBanner.querySelector(".opui-home-exp-label");
-    if (label) {
-      label.textContent = home.experimental_mode
-        ? tr("EXPERIMENTAL MODE ON")
-        : tr("CHILL MODE ON");
-    }
-  } else if (expBanner) {
-    expBanner.hidden = true;
-  }
+  // Native HomeLayoutSP has no experimental/chill banner; keep 1:1 parity.
 
   if (homeView === "home") {
     renderPrimeCard(home);

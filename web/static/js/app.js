@@ -941,7 +941,6 @@ document.getElementById("camera-wrap")?.addEventListener("click", (ev) => {
   toggleOnroadSidebar();
 });
 
-$("#home-exp-banner")?.addEventListener("click", () => openSettings("toggles"));
 
 bindExperimentalButton();
 bindCameraSwitcher();
