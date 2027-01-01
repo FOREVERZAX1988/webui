@@ -1,6 +1,7 @@
 /** 300px metrics sidebar — layout matches openpilot/selfdrive/ui/layouts/sidebar.py */
 
 import { tr } from "./i18n.js?v=3";
+import { apiGet } from "./api.js";
 
 const METRIC_KEYS = ["temp", "cpu", "mem", "vehicle"];
 
@@ -111,14 +112,18 @@ export function updateSidebarMetrics(st) {
   }
 
   updateNetworkIndicator(d);
+  updateSidebarBluetooth(st);
 }
 
 function updateNetworkIndicator(d) {
   const wrap = document.getElementById("sidebar-network");
   if (!wrap) return;
 
+  // state_api._network_strength already converts cereal raw to native dot count
+  // (raw + 1 when raw > 0), matching layouts/sidebar.py:129.
   const strength = Math.max(0, Math.min(5, Number(d.network_strength) || 0));
-  const netType = d.network_type && d.network_type !== "--" ? d.network_type : "Wi-Fi";
+  // Native NETWORK_TYPES[NetworkType.none] is "--"; never default to "Wi-Fi".
+  const netType = d.network_type && d.network_type !== "--" ? d.network_type : "--";
   const typeEl = wrap.querySelector(".opui-net-type");
   const dotsEl = wrap.querySelector(".opui-net-dots");
 
@@ -143,14 +148,75 @@ function updateNetworkIndicator(d) {
 export function updateSidebarMode(started, carrotWebEnabled = false) {
   const bottomBtn = document.getElementById("btn-sidebar-bottom");
   if (!bottomBtn) return;
-  const showCarrotWeb = !started && carrotWebEnabled;
-  bottomBtn.classList.toggle("opui-sidebar-btn--flag", !!started);
+  // Native layouts/sidebar.py:171-176,190-198: CarrotWebEnabled takes priority
+  // over started for both the icon and the click action.
+  const showCarrotWeb = !!carrotWebEnabled;
+  const showFlag = !!started && !showCarrotWeb;
+  bottomBtn.classList.toggle("opui-sidebar-btn--flag", showFlag);
   bottomBtn.classList.toggle("opui-sidebar-btn--carrot-web", showCarrotWeb);
   bottomBtn.classList.toggle("opui-sidebar-btn--home", !started && !showCarrotWeb);
   bottomBtn.disabled = !(started || showCarrotWeb);
-  const label = started ? tr("Bookmark route") : (showCarrotWeb ? tr("Carrot Web") : tr("Home"));
+  const label = showCarrotWeb ? tr("Carrot Web") : (started ? tr("Bookmark route") : tr("Home"));
   bottomBtn.title = label;
   bottomBtn.setAttribute("aria-label", label);
+}
+
+// Native sunnypilot/layouts/sidebar.py:22-26,57-65 draws a 30px Bluetooth
+// indicator at (250, 195) with 0.35 opacity while waiting/connecting and full
+// opacity when connected; hidden when the radio is off or status is absent.
+const BT_STATUS_PARAM = "SunnylinkLocalBluetoothStatus";
+const BT_POLL_MS = 1000;
+let btLastPollAt = 0;
+let btPending = false;
+
+function phoneIndicator(status) {
+  if (!status || !status.enabled) return "hidden";
+  return Number(status.connected) >= 1 ? "connected" : "waiting";
+}
+
+function applyBluetoothIndicator(state) {
+  const el = document.getElementById("sidebar-bluetooth");
+  if (!el) return;
+  const valid = state === "connected" || state === "waiting";
+  el.hidden = !valid;
+  el.dataset.state = valid ? state : "hidden";
+  el.style.opacity = state === "connected" ? "1" : "0.35";
+}
+
+async function pollBluetoothStatus() {
+  if (btPending) return;
+  btPending = true;
+  try {
+    const res = await apiGet(`/api/opui/params/${BT_STATUS_PARAM}`);
+    let status = null;
+    const raw = res?.value ?? res?.status;
+    if (typeof raw === "string" && raw.trim()) {
+      try { status = JSON.parse(raw); } catch (_) { status = null; }
+    } else if (raw && typeof raw === "object") {
+      status = raw;
+    }
+    applyBluetoothIndicator(phoneIndicator(status));
+  } catch (_) {
+    applyBluetoothIndicator("hidden");
+  } finally {
+    btPending = false;
+  }
+}
+
+export function updateSidebarBluetooth(st) {
+  // Prefer a state field if the backend supplies one; otherwise poll the native
+  // status param once per second (same cadence as SP SidebarSP).
+  const d = st?.device || {};
+  const direct = st?.bluetooth_indicator || d.bluetooth_indicator
+    || st?.bluetooth_status || d.bluetooth_status;
+  if (direct) {
+    applyBluetoothIndicator(direct);
+    return;
+  }
+  const now = Date.now();
+  if (now - btLastPollAt < BT_POLL_MS) return;
+  btLastPollAt = now;
+  pollBluetoothStatus();
 }
 
 export function updateSidebarRecording(st) {

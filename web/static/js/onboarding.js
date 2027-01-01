@@ -142,9 +142,10 @@ function showOnboardingStep(phase) {
   }
 }
 
-// Mirrors BIG UI training_guide.py: interactive 19-step guide. The driver-camera
-// data-sharing choice is made inline at the "Improve Driver Monitoring" step
-// (step 9), matching the native Yes/No buttons, instead of a post-hoc prompt.
+// Mirrors sunnypilot BIG UI training_guide.py: interactive 20-step guide. The
+// driver-camera data-sharing choice is made inline at the "Improve Driver
+// Monitoring" step (step 10), matching the native Yes/No buttons, instead of a
+// post-hoc prompt.
 let trainingStep = 0;
 let recordFrontChoice = null;
 
@@ -183,7 +184,9 @@ function renderTrainingStep() {
   // image: hero uses its background, section/checklist use an icon (hide image),
   // photo/record show the photo.
   if (img) {
-    if (data.photo) {
+    if (data.kind === "mads") {
+      img.hidden = true;
+    } else if (data.photo) {
       img.src = assetUrl(data.photo);
       img.hidden = false;
     } else if (data.icon) {
@@ -196,6 +199,19 @@ function renderTrainingStep() {
   if (titleEl) titleEl.textContent = tr(data.title);
   if (bodyEl) {
     bodyEl.replaceChildren();
+    if (data.statusCards?.length) {
+      const cards = document.createElement("div");
+      cards.className = "opui-onboarding-mads-cards";
+      cards.addEventListener("click", () => onTrainingAction("next"));
+      for (const card of data.statusCards) {
+        const el = document.createElement("div");
+        el.className = "opui-onboarding-mads-card";
+        el.style.setProperty("--mads-color", card.color || "#fff");
+        el.textContent = tr(card.label);
+        cards.appendChild(el);
+      }
+      bodyEl.appendChild(cards);
+    }
     const lines = data.items || data.body || [];
     for (const line of lines) {
       const p = document.createElement("p");

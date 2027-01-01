@@ -1,11 +1,10 @@
-import { apiGet, apiPut } from "./api.js";
+import { apiPut } from "./api.js";
 import { tr } from "./i18n.js?v=3";
-import { showConfirm, experimentalE2eHtml } from "./components.js";
 import { updateSpHud } from "./hud_sp.js";
 import { updateSpWidgets } from "./hud_sp_widgets.js";
 import { updateNavCard } from "./hud_navcard.js";
 import { updateCarrotNav, updateAmapBars, updateCarrotCrossroad, updateCarrotMedia } from "./hud_carrot_nav.js";
-import { updateDevUi } from "./hud_dev.js";
+import { updateDevUi, updateDeveloperSidebar } from "./hud_dev.js";
 import { updateCircularAlert } from "./hud_circular.js";
 import { updateConfidenceBall } from "./hud_confidence.js";
 import { updateTorqueBar } from "./hud_torque.js";
@@ -22,17 +21,12 @@ import {
   setManualCamera,
 } from "./webrtc_stream.js?v=99";
 
-const EXP_WHEEL_ICON = "/api/opui/assets/icons/chffr_wheel.png";
-const EXP_MODE_ICON = "/api/opui/assets/icons/experimental.png";
-
 /** ICBM cluster speed display hold — 3s wall clock (matches hud_renderer SP). */
 let icbmHoldUntil = 0;
 const ICBM_HOLD_MS = 3000;
 
 let bottomFadeFiltered = 0;
 
-let expHeldMode = null;
-let expHoldUntil = 0;
 let saHeldMode = null;
 let saHoldUntil = 0;
 let lastOnroadState = null;
@@ -41,11 +35,14 @@ let hudAnimRafId = null;
 
 function updateAnimatedOnroadHud(st) {
   applyCruiseStyle(st);
-  applyExperimentalButton(st);
+  applySpeedAssistButton(st);
   updateSpHud(st);
   updateSpWidgets(st);
   updateNavCard(st);
   updateDevUi(st);
+  updateDeveloperSidebar(st);
+  updateNaviChip(st);
+  updateIndicatorBadge(st);
   updateCircularAlert(st);
   updateConfidenceBall(st);
 }
@@ -176,43 +173,12 @@ function applyCruiseRadius() {
   }
 }
 
-function applyExperimentalButton(st) {
-  const expBtn = document.getElementById("btn-experimental");
-  const expIcon = document.getElementById("exp-icon");
-  if (!expBtn || !expIcon) return;
-
-  const show = !!st.started;
-  expBtn.hidden = !show;
-
-  // Gate only on longitudinal capability: when Experimental Mode was never
-  // confirmed, tapping runs the confirmation dialog first (same flow as the
-  // big UI wheel buttons, alpha_longitudinal_toggles.py _on_experimental_mode).
-  const canToggle = !!st.has_longitudinal_control;
-  const engageable = !!st.engageable || !!st.engaged;
-  expBtn.classList.toggle("is-engageable", engageable);
-  expBtn.classList.toggle("is-disabled", !canToggle);
-  expBtn.disabled = !canToggle;
-
-  const now = performance.now();
-  let mode = !!st.experimental_mode;
-  if (expHoldUntil > now && expHeldMode !== null) {
-    mode = expHeldMode;
-  } else if (expHoldUntil) {
-    expHeldMode = null;
-    expHoldUntil = 0;
-  }
-  expIcon.src = mode ? EXP_MODE_ICON : EXP_WHEEL_ICON;
-  const pressed = !engageable || expBtn.matches(":active");
-  expBtn.classList.toggle("is-pressed", pressed);
-  expBtn.classList.toggle("is-not-engageable", !engageable);
-  applySpeedAssistButton(st);
-}
-
-// Set Speed Assist quick toggle — mirrors the Big GUI SpeedAssistButton, which
-// flips ExperimentalModeSetSpeed from the onroad screen with no confirmation
-// gate (speed_assist_button.py).
+// Native SP/hud_renderer.py:190-193 draws ONE 192x192 SpeedAssistButton at
+// (right-30-192, 30) gated by ui_state.long_ready. Its gauge is dim when off
+// and green-ringed when on; tapping flips ExperimentalModeSetSpeed with no
+// confirmation gate (speed_assist_button.py).
 function applySpeedAssistButton(st) {
-  const btn = document.getElementById("btn-speed-assist");
+  const btn = document.getElementById("btn-experimental");
   if (!btn) return;
   const show = !!st.started && !!st.has_longitudinal_control;
   btn.hidden = !show;
@@ -227,6 +193,40 @@ function applySpeedAssistButton(st) {
   btn.classList.toggle("is-on", on);
   btn.classList.toggle("is-disabled", !show);
   btn.disabled = !show;
+}
+
+// Native SP/hud_renderer.py:159-182 draws a 24pt "NAVI" badge at top-center
+// y+62 whenever carrotManSP.activeCarrot > 0.
+function updateNaviChip(st) {
+  const chip = document.getElementById("hud-navi-chip");
+  if (!chip) return;
+  const show = !!st.started && Number(st.sp_hud?.carrot_nav?.active) > 0;
+  chip.hidden = !show;
+}
+
+// Native SP/hud_renderer.py:228-233 draws common/indicator_display.draw at
+// top-left, width min(500, 62%), 26pt. Degrade gracefully when absent.
+function updateIndicatorBadge(st) {
+  const badge = document.getElementById("hud-indicator-badge");
+  if (!badge) return;
+  const data = st.indicator_display;
+  let lines = [];
+  let state = "";
+  if (typeof data === "string" && data.trim()) {
+    lines = [data.trim()];
+  } else if (data && typeof data === "object") {
+    state = String(data.state || "");
+    lines = Array.isArray(data.lines)
+      ? data.lines
+      : [data.text || data.line1 || "", data.line2 || ""];
+  }
+  lines = lines.map((s) => String(s || "").trim()).filter(Boolean);
+  badge.hidden = !st.started || lines.length === 0;
+  badge.dataset.state = state;
+  const line1 = document.getElementById("hud-indicator-line1");
+  const line2 = document.getElementById("hud-indicator-line2");
+  if (line1) line1.textContent = lines[0] || "";
+  if (line2) line2.textContent = lines[1] || "";
 }
 
 function updateCameraBottomFade(st) {
@@ -416,35 +416,9 @@ export function bindCameraSwitcher() {
 }
 
 export function bindExperimentalButton() {
+  // Single 192x192 top-right SpeedAssistButton; ExperimentalMode itself is
+  // toggled from the settings toggles panel (components.js).
   document.getElementById("btn-experimental")?.addEventListener("click", async () => {
-    const boot = await apiGet("/api/opui/bootstrap").catch(() => ({}));
-    const st = boot?.state || lastOnroadState || {};
-    if (!st.has_longitudinal_control) return;
-    const cur = !!st.experimental_mode;
-    let next = !cur;
-    let extra = null;
-    if (next && !st.experimental_mode_confirmed) {
-      const ok = await showConfirm({
-        rich: true,
-        message: experimentalE2eHtml(),
-        confirmText: tr("Enable"),
-        cancelText: tr("Cancel"),
-      });
-      if (!ok) return;
-      // The acknowledgement rides with the mode write; the server-side mode
-      // machine persists ExperimentalModeConfirmed (never written directly).
-      extra = { acknowledge: true };
-    }
-    const res = await apiPut("/api/opui/params/ExperimentalMode", {
-      value: next ? "1" : "0", ...(extra || {}),
-    });
-    if (!res?.ok) return;
-    expHeldMode = next;
-    expHoldUntil = performance.now() + 2000;
-    applyExperimentalButton({ ...st, experimental_mode: next });
-    updateRoadCameraForState({ ...st, experimental_mode: next });
-  });
-  document.getElementById("btn-speed-assist")?.addEventListener("click", async () => {
     const st = lastOnroadState || {};
     if (!st.started || !st.has_longitudinal_control) return;
     const next = !st.experimental_mode_set_speed;

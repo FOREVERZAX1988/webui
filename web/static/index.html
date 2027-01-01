@@ -39,7 +39,10 @@
       <button type="button" id="btn-sidebar-settings" class="opui-sidebar-btn opui-sidebar-btn--settings" title="Settings"></button>
       <div id="sidebar-network" class="opui-sidebar-network">
         <div class="opui-net-dots" aria-hidden="true"></div>
-        <div class="opui-net-type">Wi-Fi</div>
+        <div class="opui-net-type">--</div>
+      </div>
+      <div id="sidebar-bluetooth" class="opui-sidebar-bluetooth" hidden aria-label="Bluetooth">
+        <img src="/api/opui/assets/sunnypilot/selfdrive/assets/offroad/icon_bluetooth.png" alt="" />
       </div>
       <div id="metrics" class="opui-side-metrics"></div>
       <button type="button" id="sidebar-mic" class="opui-sidebar-mic" hidden title="Recording"></button>
@@ -58,7 +61,8 @@
             <button type="button" id="home-pill-alerts" class="opui-home-pill opui-home-pill--alerts" hidden></button>
           </div>
           <div id="home-version" class="opui-home-version">
-            <span id="home-brand" class="opui-home-brand">sunnypilot</span>
+            <span id="home-model-name" class="opui-home-model" hidden></span>
+            <span id="home-brand" class="opui-home-brand">zoompilot</span>
             <span id="home-desc" class="opui-home-desc"></span>
           </div>
         </header>
@@ -118,6 +122,10 @@
         </div>
         <div id="hud" class="opui-hud">
         <div class="opui-hud-gradient" aria-hidden="true"></div>
+        <div id="hud-indicator-badge" class="opui-hud-indicator" hidden>
+          <div id="hud-indicator-line1" class="opui-hud-indicator-line"></div>
+          <div id="hud-indicator-line2" class="opui-hud-indicator-line"></div>
+        </div>
         <div id="hud-set-speed" class="opui-hud-cruise" hidden>
           <div class="opui-hud-cruise-max">MAX</div>
           <div id="set-speed-val" class="opui-hud-cruise-val">–</div>
@@ -130,6 +138,7 @@
           <span id="hud-speed-limit"></span>
         </div>
         <div id="hud-road-name" class="opui-hud-road" hidden><span class="opui-hud-road__text"></span></div>
+        <div id="hud-navi-chip" class="opui-hud-navi-chip" hidden>NAVI</div>
         <div id="hud-blinker-l" class="opui-blinker opui-blinker--l" hidden>◀</div>
         <div id="hud-blinker-r" class="opui-blinker opui-blinker--r" hidden>▶</div>
         <div id="hud-bsl" class="opui-bsl opui-bsl--l" hidden></div>
@@ -183,13 +192,11 @@
           <span id="hud-speed">0</span>
           <span id="hud-unit" class="opui-hud-unit">km/h</span>
         </div>
-        <button type="button" id="btn-experimental" class="opui-exp-btn" hidden title="Experimental">
-          <img id="exp-icon" class="opui-exp-icon" src="" alt="" />
-        </button>
-        <button type="button" id="btn-speed-assist" class="opui-speed-assist-btn" hidden title="Set Speed Assist">
+        <button type="button" id="btn-experimental" class="opui-speed-assist-btn" hidden title="Set Speed Assist">
           <span class="opui-speed-assist-gauge" aria-hidden="true"></span>
         </button>
         <div class="opui-hud-bottom-fade" aria-hidden="true"></div>
+        <div id="dev-sidebar" class="opui-dev-sidebar" hidden></div>
         </div>
         <div id="dev-ui-bottom" class="opui-dev-ui-bottom" hidden></div>
         <div id="dev-ui-right" class="opui-dev-ui-right" hidden></div>

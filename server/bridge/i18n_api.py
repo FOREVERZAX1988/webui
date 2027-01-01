@@ -19,6 +19,7 @@ PO_LANG: dict[str, str] = {
   "ko": "ko",
   "pt": "pt-BR",
   "pt-BR": "pt-BR",
+  "ro": "ro",
   "th": "th",
   "tr": "tr",
   "uk": "uk",

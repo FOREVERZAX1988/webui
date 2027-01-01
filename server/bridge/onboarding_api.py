@@ -29,6 +29,14 @@ def _training_version() -> str:
     return "0.2.0"
 
 
+def _training_version_sp() -> str:
+  try:
+    from openpilot.common.version import training_version_sp
+    return training_version_sp
+  except Exception:
+    return "1.0"
+
+
 def _sunnylink_consent_version() -> str:
   try:
     from openpilot.common.version import sunnylink_consent_version
@@ -61,6 +69,7 @@ def onboarding_status() -> dict[str, Any]:
     terms_version = _terms_version()
     terms_version_sp = _terms_version_sp()
     training_version = _training_version()
+    training_version_sp = _training_version_sp()
     sunnylink_version = _sunnylink_consent_version()
     sunnylink_declined = _sunnylink_consent_declined()
 
@@ -69,7 +78,12 @@ def onboarding_status() -> dict[str, Any]:
       and p.get("HasAcceptedTermsSP") == terms_version_sp
     )
     sunnylink_ok = _sunnylink_consent_ok(p)
-    training_ok = p.get("CompletedTrainingVersion") == training_version
+    # Native layouts/onboarding.py:92-110 requires both the upstream and the
+    # sunnypilot training version before onboarding is considered complete.
+    training_ok = (
+      p.get("CompletedTrainingVersion") == training_version
+      and p.get("CompletedTrainingVersionSP") == training_version_sp
+    )
     completed = terms_ok and sunnylink_ok and training_ok
 
     phase = "terms"
@@ -90,6 +104,7 @@ def onboarding_status() -> dict[str, Any]:
       "terms_version": terms_version,
       "terms_version_sp": terms_version_sp,
       "training_version": training_version,
+      "training_version_sp": training_version_sp,
       "sunnylink_consent_version": sunnylink_version,
       "sunnylink_consent_declined": sunnylink_declined,
       "sunnylink_enabled": p.get_bool("SunnylinkEnabled"),
@@ -126,6 +141,7 @@ def complete_training() -> dict[str, Any]:
   try:
     p = _params()
     p.put("CompletedTrainingVersion", _training_version())
+    p.put("CompletedTrainingVersionSP", _training_version_sp())
     p.put_bool("IsDriverViewEnabled", False)
     return onboarding_status()
   except Exception as exc:

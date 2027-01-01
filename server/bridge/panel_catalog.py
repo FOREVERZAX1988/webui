@@ -182,18 +182,29 @@ PANELS: list[dict[str, Any]] = [
     "id": "bluetooth",
     "title": "Bluetooth",
     "custom": "bluetooth",
-    "icon": "icons/bluetooth.svg",
-    "widgets": [],
+    "icon": "sunnypilot/selfdrive/assets/offroad/icon_bluetooth.png",
+    "widgets": [
+      {"type": "bool", "param": "BluetoothAllowed", "label": "Bluetooth",
+       "desc": "Allow phones to connect to this device over Bluetooth."},
+    ],
   },
   {
     "id": "sunnylink",
-    "title": "sunnylink",
+    "title": "Cloud",
     "custom": "sunnylink",
-    "widgets": [],
+    "widgets": [
+      # Native SP/layouts/settings/cloud.py:83-93 puts Firehose as a page inside
+      # Cloud rather than a top-level sidebar item. The home Firehose prompt also
+      # deep-links directly to the firehose page.
+      {"type": "subpanel", "target": "firehose", "label": "Firehose", "button": "OPEN",
+       "desc": "Maximize your training data uploads to improve openpilot's driving models."},
+    ],
   },
   {
     "id": "toggles",
     "title": "Toggles",
+    # Native order: SP/layouts/settings/toggles.py:77-247 + SP/settings/toggles.py:14
+    # (Driving Personality moved to Cruise); WebUI-only rows follow the native rows.
     "widgets": [
       {"type": "bool", "param": "OpenpilotEnabledToggle", "label": "Enable sunnypilot", "needs_cycle": True,
        "icon": "selfdrive/assets/icons/chffr_wheel.png",
@@ -204,11 +215,6 @@ PANELS: list[dict[str, Any]] = [
       {"type": "bool", "param": "DisengageOnAccelerator", "label": "Disengage on Accelerator Pedal",
        "icon": "selfdrive/assets/icons/disengage_on_accelerator.png",
        "desc": "When enabled, pressing the accelerator pedal will disengage sunnypilot."},
-      {"type": "multiple_button", "param": "LongitudinalPersonality", "label": "Driving Personality",
-       "layout": "stacked", "capability": "longitudinal",
-       "icon": "selfdrive/assets/icons/speed_limit.png",
-       "buttons": ["Aggressive", "Standard", "Relaxed"],
-       "desc": "In aggressive mode, sunnypilot will follow lead cars closer and more confidently accelerate towards the max speed. Relaxed lets the driving model decide your speed, regardless of max speed. Relaxed is recommended. On supported cars, you can cycle through these personalities with your steering wheel distance button."},
       {"type": "bool", "param": "AccelPersonalityEnabled", "label": "Enable Accel Controller",
        "layout": "stacked", "capability": "longitudinal", "icon": "selfdrive/assets/icons/speed_limit.png",
        "desc": "Lets you choose how sunnypilot starts, catches up, and settles at the cruise speed. Emergency braking and stopping are unchanged."},
@@ -216,12 +222,13 @@ PANELS: list[dict[str, Any]] = [
        "layout": "stacked", "capability": "longitudinal", "icon": "selfdrive/assets/icons/speed_limit.png",
        "buttons": ["Eco", "Normal", "Sport"],
        "desc": "Eco is gentlest, Normal balances a prompt start with smooth catch-up, and Sport is more responsive."},
+      {"type": "option", "param": "InitialCruiseSpeedKph", "label": "Initial Max Speed",
+       "min": 0, "max": 255, "step": 5, "layout": "inline",
+       "desc": "Initial cruise speed when engaging openpilot longitudinal control.",
+       "visible_if": {"param": "AlphaLongitudinalEnabled", "eq": "1"}},
       {"type": "bool", "param": "IsLdwEnabled", "label": "Enable Lane Departure Warnings",
        "icon": "selfdrive/assets/icons/warning.png",
        "desc": "Receive alerts to steer back into the lane when your vehicle drifts over a detected lane line without a turn signal activated while driving over 31 mph (50 km/h)."},
-      {"type": "bool", "param": "DisableDM", "label": "Disable Driver Monitoring", "needs_cycle": True,
-       "icon": "selfdrive/assets/icons/monitoring.png",
-       "desc": "Disable driver monitoring (no cabin camera required). Similar to LITE mode."},
       {"type": "bool", "param": "AlwaysOnDM", "label": "Always-On Driver Monitoring",
        "icon": "selfdrive/assets/icons/monitoring.png",
        "hide_if": {"param": "DisableDM", "eq": "1"},
@@ -233,6 +240,12 @@ PANELS: list[dict[str, Any]] = [
        "visible_if": {"param": "AlwaysOnDM", "eq": "1"},
        "hide_if": {"param": "DisableDM", "eq": "1"},
        "desc": "Set how sensitive the driver distraction detection should be. Strict: Very sensitive, warns on minor distractions. Moderate: Balanced between sensitivity and false positives. Lenient: Only alerts on clear distractions. Extra Lenient: Alerts only on sustained, obvious distractions (longest grace period)."},
+      {"type": "bool", "param": "CarrotDMPearlEyes", "label": "DM Pearl Eyes Display",
+       "icon": "selfdrive/assets/icons/monitoring.png",
+       "desc": "Use pearl eyes animation for driver monitoring instead of the stock face icon."},
+      {"type": "bool", "param": "DisableDM", "label": "Disable Driver Monitoring", "needs_cycle": True,
+       "icon": "selfdrive/assets/icons/monitoring.png",
+       "desc": "Disable driver monitoring (no cabin camera required). Similar to LITE mode."},
       {"type": "multiple_button", "param": "RecordingMode", "label": "Recording",
        "layout": "stacked",
        "icon": "selfdrive/assets/icons/monitoring.png",
@@ -247,6 +260,10 @@ PANELS: list[dict[str, Any]] = [
        "icon": "selfdrive/assets/icons/microphone.png",
        "visible_if": {"param": "RecordingMode", "gte": "2"},
        "desc": "Record and store microphone audio while driving. The audio will be included in the dashcam video in comma connect."},
+      {"type": "bool", "param": "IsMetric", "label": "Use Metric System",
+       "icon": "selfdrive/assets/icons/metric.png",
+       "desc": "Display speed in km/h instead of mph."},
+      # WebUI-only controls kept at the end so no WebUI functionality is lost.
       {"type": "bool", "param": "LivestreamOnroadEnabled", "label": "Allow Live Stream While Driving",
        "icon": "selfdrive/assets/icons/wifi_uploading.png",
        "desc": "Remote live streaming normally pauses while the car is on so the video encoder stays free for dashcam recording and driving processes. Enable to keep streaming during driving (adds system load)."},
@@ -256,16 +273,6 @@ PANELS: list[dict[str, Any]] = [
       {"type": "bool", "param": "SpDevBeep", "label": "Beeper Feedback", "lite_only": True, "needs_cycle": True,
        "icon": "selfdrive/assets/icons/warning.png",
        "desc": "Use the GPIO beeper for engage/disengage sounds on Lite hardware without a speaker."},
-      {"type": "bool", "param": "IsMetric", "label": "Use Metric System",
-       "icon": "selfdrive/assets/icons/metric.png",
-       "desc": "Display speed in km/h instead of mph."},
-      {"type": "bool", "param": "CarrotDMPearlEyes", "label": "Pearl Eyes Driver Monitoring",
-       "icon": "selfdrive/assets/icons/monitoring.png",
-       "desc": "Use pearl eyes animation for driver monitoring instead of the stock face icon."},
-      {"type": "option", "param": "InitialCruiseSpeedKph", "label": "Initial Max Speed",
-       "min": 0, "max": 255, "step": 5, "layout": "inline",
-       "desc": "Initial cruise speed when engaging openpilot longitudinal control.",
-       "visible_if": {"param": "AlphaLongitudinalEnabled", "eq": "1"}},
     ],
   },
   {
@@ -365,6 +372,13 @@ PANELS: list[dict[str, Any]] = [
       {"type": "bool", "param": "ExperimentalModeSetSpeed", "label": "Set Speed Assist",
        "capability": "longitudinal",
        "desc": "Drive toward your set speed and following distance whenever the driving model holds back. The model still makes every slowdown. The onroad button and a long press of the distance button switch it too."},
+      # Native SP/layouts/settings/cruise_zp.py:16 puts Driving Personality here;
+      # SP/layouts/settings/toggles.py:14 removes it from Toggles.
+      {"type": "multiple_button", "param": "LongitudinalPersonality", "label": "Driving Personality",
+       "layout": "stacked", "capability": "longitudinal",
+       "icon": "selfdrive/assets/icons/speed_limit.png",
+       "buttons": ["Aggressive", "Standard", "Relaxed"],
+       "desc": "In aggressive mode, sunnypilot will follow lead cars closer and more confidently accelerate towards the max speed. Relaxed lets the driving model decide your speed, regardless of max speed. Relaxed is recommended. On supported cars, you can cycle through these personalities with your steering wheel distance button."},
       {"type": "subpanel", "target": "cruise__following_profiles", "label": "Following Profile", "button": "CUSTOMIZE",
        "desc": "Custom Following Profiles"},
       {"type": "bool", "param": "IntelligentCruiseButtonManagement", "label": "Intelligent Cruise Button Management (ICBM) (Alpha)",
@@ -380,7 +394,7 @@ PANELS: list[dict[str, Any]] = [
        "desc": "How fast Slow for Curves takes turns. Gentle slows more, Sporty slows less.",
        "buttons": ["Gentle", "Normal", "Sporty"], "capability": "scc"},
       {"type": "subpanel", "target": "cruise__sla", "label": "Speed Limit", "button": "CUSTOMIZE"},
-      {"type": "bool", "param": "ConditionalExperimental", "label": "Conditional Experimental Mode",
+      {"type": "bool", "param": "ConditionalExperimental", "label": "Conditional Chill Exit",
        "desc": "Automatically switch experimental mode on demanding curves, slow leads and low-speed turns. A manual switch keeps priority for a minute."},
       {"type": "bool", "param": "CECurves", "label": "  CEM: Curves",
        "desc": "Experimental mode follows lateral acceleration while cornering.",
@@ -595,8 +609,12 @@ PANELS: list[dict[str, Any]] = [
     "widgets": [],
   },
   {
+    # Native has no top-level Firehose sidebar entry: it is a page inside Cloud
+    # (SP/layouts/settings/cloud.py:83-93), still reachable by direct deep link
+    # from the home screen's Firehose prompt.
     "id": "firehose",
-    "title": "Data",
+    "title": "Firehose",
+    "parent": "sunnylink",
     "custom": "firehose",
     "widgets": [],
   },
@@ -661,17 +679,20 @@ PANELS: list[dict[str, Any]] = [
 ]
 
 # Sidebar order mirrors the big UI SettingsLayoutSP._build_panels
-# (sunnypilot/layouts/settings/settings.py:124-148): Storage follows Models;
-# OSM / Navigation / Carrot follow Display.
+# (sunnypilot/layouts/settings/settings.py:128-151): Storage follows Models;
+# OSM / Navigation / Carrot follow Display; Firehose is a page inside Cloud.
 _PANEL_ORDER: list[str] = [
   "device", "network", "bluetooth", "sunnylink", "toggles", "software",
   "models", "storage", "steering", "cruise", "visuals", "display",
-  "osm", "navigation", "carrot", "trips", "vehicle", "firehose",
+  "osm", "navigation", "carrot", "trips", "vehicle",
   "imu_calibration", "developer",
 ]
+# Pages reachable from a parent panel or deep link, not from the sidebar nav.
+_NON_NAV_PANELS: frozenset[str] = frozenset({"firehose"})
 _by_id = {panel["id"]: panel for panel in PANELS}
-assert set(_by_id) == set(_PANEL_ORDER), "panel order list is out of sync with PANELS"
+assert set(_by_id) - _NON_NAV_PANELS == set(_PANEL_ORDER), "panel order list is out of sync with PANELS"
 PANELS = [_by_id[panel_id] for panel_id in _PANEL_ORDER]
+PANELS.append(_by_id["firehose"])
 
 SUBPANELS: dict[str, dict[str, Any]] = {
   "navigation__carrot_tuning": {
@@ -2319,9 +2340,9 @@ SUBPANELS: dict[str, dict[str, Any]] = {
     "title": "Customize MADS",
     "parent": "steering",
     "widgets": [
-      {"type": "bool", "param": "MadsMainCruiseAllowed", "label": "Toggle with Main Cruise"},
-      {"type": "bool", "param": "MadsUnifiedEngagementMode", "label": "Unified Engagement Mode (UEM)"},
-      {"type": "multiple_button", "param": "MadsSteeringMode", "label": "Steering Mode on Brake Pedal",
+      {"type": "bool", "param": "MadsMainCruiseAllowed", "label": "Steer When Cruise On"},
+      {"type": "bool", "param": "MadsUnifiedEngagementMode", "label": "Steer When Cruise Set"},
+      {"type": "multiple_button", "param": "MadsSteeringMode", "label": "Steering on Brake",
        "buttons": ["Remain Active", "Pause", "Disengage"]},
       {"type": "bool", "param": "MazdaTjaButton", "label": "Mazda TJA Button",
        "visible_if": {"param": "CarBrand", "eq": "mazda"},
@@ -2608,6 +2629,8 @@ def panel_schema() -> dict[str, Any]:
 
   panels_out = []
   for p in PANELS:
+    if p["id"] in _NON_NAV_PANELS:
+      continue
     entry = {**p, "icon": PANEL_ICONS.get(p["id"], "")}
     widgets = _filter_widgets(list(entry.get("widgets") or []))
     if headless and p.get("id") == "display":

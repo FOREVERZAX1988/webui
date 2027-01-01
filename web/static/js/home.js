@@ -24,6 +24,8 @@ const HOME_SKELETON = `
 
 let homeView = "home";
 let lastHome = null;
+let prevUpdateVisible = false;
+let prevAlertsPresent = false;
 
 export function getLastHome() {
   return lastHome;
@@ -40,10 +42,17 @@ export function updateHomeScreen(home) {
   if (!home?.ok) return;
   lastHome = home;
 
-  const versionEl = document.getElementById("home-version");
   const descEl = document.getElementById("home-desc");
   if (descEl) descEl.textContent = home.version_text || "";
 
+  const modelEl = document.getElementById("home-model-name");
+  if (modelEl) {
+    const model = home.home_model_name || "";
+    modelEl.textContent = model;
+    modelEl.hidden = !model;
+  }
+
+  applyAutoHomeView(home);
   renderHomePills(home);
   renderStartupBlockers(home);
   renderHomeView(home);
@@ -155,6 +164,28 @@ function renderStartupBlockers(home) {
     if (btn) btn.disabled = false;
     await refreshHomeScreen();
   });
+}
+
+// Native layouts/home.py:199-204: auto-switch to UPDATE or ALERTS when an
+// update/alert appears from nothing, and return HOME once both clear. Manual
+// pill selection is preserved because prev_* only changes on state transitions.
+function applyAutoHomeView(home) {
+  const updateAvailable = !!home.update_visible;
+  const alertsPresent = (Number(home.alert_count) || 0) > 0;
+  const prevUpdate = prevUpdateVisible;
+  const prevAlerts = prevAlertsPresent;
+  prevUpdateVisible = updateAvailable;
+  prevAlertsPresent = alertsPresent;
+
+  let next = homeView;
+  if (!updateAvailable && !alertsPresent) {
+    if (prevUpdate || prevAlerts) next = "home";
+  } else if (updateAvailable && (!prevUpdate || (!alertsPresent && homeView === "alerts"))) {
+    next = "update";
+  } else if (alertsPresent && (!prevAlerts || (!updateAvailable && homeView === "update"))) {
+    next = "alerts";
+  }
+  homeView = next;
 }
 
 function renderHomePills(home) {
@@ -287,6 +318,19 @@ function renderPrimeCard(home) {
   if (!el) return;
   el.dataset.loaded = "1";
 
+  // Native layouts/home.py:183-187 shows Notifications[0]["image"] full-width
+  // in the left column in place of PrimeWidget.
+  if (home.notifications_image) {
+    el.innerHTML = `<img class="opui-home-notification-img" src="${escapeHtml(assetUrl(home.notifications_image))}" alt="" />`;
+    const img = el.querySelector("img");
+    if (img) {
+      img.onerror = () => {
+        if (lastHome?.notifications_image) renderPrimeCard({ ...lastHome, notifications_image: null });
+      };
+    }
+    return;
+  }
+
   if (home.prime) {
     el.innerHTML = `
       <div class="opui-prime opui-prime--subscribed">
@@ -346,7 +390,11 @@ function renderSetupCard(home) {
       <p class="opui-setup-desc">${escapeHtml(tr("Maximize your training data uploads to improve openpilot's driving models."))}</p>
       <button type="button" class="opui-btn opui-btn--primary opui-setup-btn" id="btn-open-firehose">${escapeHtml(tr("Open"))}</button>
     </div>`;
+  // Native main.py:106 -> PanelType.FIREHOSE opens the Cloud panel on its
+  // "firehose" page (sunnypilot/layouts/settings/settings.py:176-181).
   document.getElementById("btn-open-firehose")?.addEventListener("click", () => {
-    window.dispatchEvent(new CustomEvent("opui:open-settings", { detail: { panel: "firehose" } }));
+    window.dispatchEvent(new CustomEvent("opui:open-settings", {
+      detail: { panel: "sunnylink", page: "firehose" },
+    }));
   }, { once: true });
 }

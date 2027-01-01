@@ -56,10 +56,10 @@ COLORS = {
 
 PANEL_ICONS: dict[str, str] = {
   "device": "sunnypilot/selfdrive/assets/offroad/icon_home.png",
-  "imu_calibration": "sunnypilot/selfdrive/assets/offroad/icon_lateral.png",
+  "imu_calibration": "icons/shell.png",
   "network": "icons/network.png",
-  "bluetooth": "icons/bluetooth.svg",
-  "sunnylink": "icons/wifi_strength_full.png",
+  "bluetooth": "sunnypilot/selfdrive/assets/offroad/icon_bluetooth.png",
+  "sunnylink": "sunnypilot/selfdrive/assets/offroad/icon_cloud.png",
   "toggles": "sunnypilot/selfdrive/assets/offroad/icon_toggle.png",
   "software": "sunnypilot/selfdrive/assets/offroad/icon_software.png",
   "models": "sunnypilot/selfdrive/assets/offroad/icon_models.png",
@@ -69,7 +69,7 @@ PANEL_ICONS: dict[str, str] = {
   "carrot": "sunnypilot/selfdrive/assets/offroad/icon_map.png",
   "visuals": "sunnypilot/selfdrive/assets/offroad/icon_visuals.png",
   "display": "sunnypilot/selfdrive/assets/offroad/icon_display.png",
-  "storage": "selfdrive/assets/icons/metric.png",
+  "storage": "sunnypilot/selfdrive/assets/offroad/icon_models.png",
   "osm": "sunnypilot/selfdrive/assets/offroad/icon_map.png",
   "trips": "sunnypilot/selfdrive/assets/offroad/icon_trips.png",
   "vehicle": "sunnypilot/selfdrive/assets/offroad/icon_vehicle.png",

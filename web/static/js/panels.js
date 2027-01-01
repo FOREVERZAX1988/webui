@@ -409,6 +409,8 @@ let homeState = { paired: false };
 let onNavigateSubpanel = null;
 let deviceExtrasCache = null;
 let sunnylinkLive = null;
+/** Cloud panel page ("firehose" opens from the home Firehose card, native cloud.py). */
+let cloudPage = null;
 let followingProfileUi = null;
 let egpuLiveKey = "";
 
@@ -1525,8 +1527,12 @@ export async function renderPanel(panelId, container, titleEl, options = {}) {
     stashPanelDom(prevPanel, container);
   }
   currentPanelRef = panelId;
+  if (panelId === "sunnylink") cloudPage = options.page === "firehose" ? "firehose" : null;
+  else cloudPage = null;
   notifyPanelWatch(panelId);
-  if (!options.force && container && restorePanelDom(panelId, container)) {
+  const forceCloudPage = panelId === "sunnylink" && cloudPage === "firehose"
+    && !container?.querySelector("#cloud-page-back");
+  if (!options.force && !forceCloudPage && container && restorePanelDom(panelId, container)) {
     const chrome = panelChromeCache.get(panelId);
     if (chrome && titleEl) {
       applyPanelTitle(panelId, titleEl, chrome, options);
@@ -1539,7 +1545,7 @@ export async function renderPanel(panelId, container, titleEl, options = {}) {
   // edits a setting (e.g. tapping +/- on a numeric row).
   const hasRealContent = container && container.childNodes.length > 0
     && !(container.childNodes.length === 1 && isPanelLoadingNode(container.firstChild));
-  if (!options.force && prevPanel === panelId && hasRealContent) {
+  if (!options.force && !forceCloudPage && prevPanel === panelId && hasRealContent) {
     // Device panel extras (preview/driver-view states) can change outside the
     // web UI (e.g. from the car GUI). Refresh the cache in parallel with the
     // panel payload so dual-button labels (ENTER/EXIT) stay in sync.
@@ -3581,6 +3587,14 @@ async function renderBluetoothPanel(container, data) {
   async function refresh() {
     try {
       state = await api();
+      // Native SP/settings/bluetooth.py:75-78 exposes BluetoothAllowed as the
+      // panel's master switch, independent of the BlueZ radio power toggle.
+      try {
+        const allowed = await apiGet('/api/opui/params/BluetoothAllowed');
+        state.bluetoothAllowed = String(allowed?.value) === '1';
+      } catch (_) {
+        state.bluetoothAllowed = false;
+      }
       render();
     } catch (e) {
       console.error('Bluetooth poll error:', e);
@@ -4071,6 +4085,13 @@ async function renderBluetoothPanel(container, data) {
     }
 
     renderHeader();
+    root.appendChild(makeRow(t('Bluetooth'), t('Allow phones to connect to this device over Bluetooth.'),
+      makeToggle(!!state.bluetoothAllowed, false, async (checked) => {
+        try {
+          await apiPut('/api/opui/params/BluetoothAllowed', { value: checked ? '1' : '0' });
+          await refresh();
+        } catch (e) { toast(e.message); }
+      })));
     if (!draft) {
       renderDeviceList();
       handlePrompt();
@@ -6217,7 +6238,32 @@ function applyFollowingProfileValues(values) {
   followingProfileUi?.applyValues?.(values);
 }
 
+function renderCloudFirehosePage(container) {
+  const wrap = document.createElement("div");
+  wrap.className = "opui-cloud-page";
+  const back = document.createElement("button");
+  back.type = "button";
+  back.id = "cloud-page-back";
+  back.className = "opui-btn opui-btn--dialog";
+  back.textContent = t("Back");
+  back.addEventListener("click", () => {
+    cloudPage = null;
+    window.dispatchEvent(new CustomEvent("opui:open-settings", {
+      detail: { panel: "sunnylink" },
+    }));
+  });
+  wrap.appendChild(back);
+  const body = document.createElement("div");
+  wrap.appendChild(body);
+  container.replaceChildren(wrap);
+  return renderFirehosePanel(body);
+}
+
 async function renderSunnylinkPanel(container, data) {
+  if (cloudPage === "firehose") {
+    await renderCloudFirehosePage(container);
+    return;
+  }
   const gen = beginPanelRender();
   container.innerHTML = "";
   const live = {
@@ -6238,6 +6284,21 @@ async function renderSunnylinkPanel(container, data) {
     <div class="opui-sunnylink-desc opui-sunnylink-desc--green">${escapeHtml(t("For secure backup, restore, and remote configuration"))}</div>
     <div class="opui-sunnylink-desc opui-sunnylink-desc--orange">${escapeHtml(t("Sponsorship isn't required for basic backup/restore"))}<br>${escapeHtml(t("Click the Sponsor button for more details"))}</div>`;
   container.appendChild(hdr);
+  appendSpSeparator(container);
+
+  // Native sunnypilot/layouts/settings/cloud.py:91 — Firehose is a page inside Cloud.
+  const firehoseRow = createSunnylinkActionRow({
+    title: "Firehose",
+    desc: "Maximize your training data uploads to improve sunnypilot's driving models.",
+    buttonText: t("OPEN"),
+    onClick: () => {
+      cloudPage = "firehose";
+      window.dispatchEvent(new CustomEvent("opui:open-settings", {
+        detail: { panel: "sunnylink", page: "firehose" },
+      }));
+    },
+  });
+  container.appendChild(firehoseRow);
   appendSpSeparator(container);
 
   const slStatusPromise = apiGet("/api/opui/sunnylink/status");
