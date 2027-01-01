@@ -206,18 +206,18 @@ function drawDistractedOverlay(canvas, photoImg) {
   ctx.textAlign = "center";
   ctx.textBaseline = "alphabetic";
   ctx.fillStyle = "#80d8a6";
-  ctx.font = "600 40px Inter, "OpFont", "NotoSansThai", sans-serif";
+  ctx.font = "600 40px Inter, 'OpFont', 'NotoSansThai', sans-serif";
   ctx.fillText(tr("MAX"), box[0] + box[2] / 2, box[1] + 27 + 40);
   ctx.fillStyle = "#ffffff";
-  ctx.font = "700 90px Inter, "OpFont", "NotoSansThai", sans-serif";
+  ctx.font = "700 90px Inter, 'OpFont', 'NotoSansThai', sans-serif";
   ctx.fillText("70", box[0] + box[2] / 2, box[1] + 77 + 90);
 
   // Current speed + unit (hud_renderer.py:156-163).
   ctx.textBaseline = "middle";
-  ctx.font = "700 176px Inter, "OpFont", "NotoSansThai", sans-serif";
+  ctx.font = "700 176px Inter, 'OpFont', 'NotoSansThai', sans-serif";
   ctx.fillText("70", content[0] + content[2] / 2, 180);
   ctx.fillStyle = "rgba(255, 255, 255, 0.784)";
-  ctx.font = "500 66px Inter, "OpFont", "NotoSansThai", sans-serif";
+  ctx.font = "500 66px Inter, 'OpFont', 'NotoSansThai', sans-serif";
   ctx.fillText(tr("mph"), content[0] + content[2] / 2, 290);
 
   // Mid-size userPrompt alert (alert_renderer.py:17-29,180-200).
@@ -231,10 +231,10 @@ function drawDistractedOverlay(canvas, photoImg) {
   let y = alert[1] + 60;
   ctx.textBaseline = "alphabetic";
   ctx.fillStyle = "#ffffff";
-  ctx.font = "700 88px Inter, "OpFont", "NotoSansThai", sans-serif";
+  ctx.font = "700 88px Inter, 'OpFont', 'NotoSansThai', sans-serif";
   ctx.fillText(tr("Pay Attention"), alert[0] + alert[2] / 2, y + 88);
   y += 88 + 45;
-  ctx.font = "400 66px Inter, "OpFont", "NotoSansThai", sans-serif";
+  ctx.font = "400 66px Inter, 'OpFont', 'NotoSansThai', sans-serif";
   ctx.fillText(tr("Driver Distracted"), alert[0] + alert[2] / 2, y + 66);
   ctx.restore();
 }
