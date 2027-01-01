@@ -1267,7 +1267,9 @@ export function applyPanelSync(data) {
     if (data.custom) {
       const container = document.getElementById("panel-content");
       if (container) {
-        if (data.custom === "software" || data.custom === "models" || data.custom === "osm" || data.custom === "imu_calibration") {
+        // sunnylink values are patched in place above; a full refresh would
+        // clobber the in-Cloud Firehose page with the Cloud landing page.
+        if (data.custom === "software" || data.custom === "models" || data.custom === "osm" || data.custom === "imu_calibration" || data.custom === "sunnylink") {
           container.querySelectorAll("[data-panel-widget]").forEach((el) => el.remove());
           if (data.custom === "models") {
             buildModelsPanelWidgets(container, data, lastModelsStatus);
@@ -6293,9 +6295,7 @@ async function renderSunnylinkPanel(container, data) {
     buttonText: t("OPEN"),
     onClick: () => {
       cloudPage = "firehose";
-      window.dispatchEvent(new CustomEvent("opui:open-settings", {
-        detail: { panel: "sunnylink", page: "firehose" },
-      }));
+      renderCloudFirehosePage(container);
     },
   });
   container.appendChild(firehoseRow);
