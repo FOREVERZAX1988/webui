@@ -88,8 +88,19 @@ export async function reopenOnboarding(phase) {
   if (step === "done" && status.completed) return false;
 
   showOnboardingStep(step === "done" ? (status.phase || "terms") : step);
+  // A <dialog hidden> opened with showModal() enters the top layer and its
+  // backdrop swallows every pointer event while display:none makes it invisible.
+  // Always clear hidden before showing, and restore it on close.
+  dlg.hidden = false;
   if (!dlg.open) dlg.showModal();
   return true;
+}
+
+function closeOnboardingDialog() {
+  const dlg = document.getElementById("onboarding-dialog");
+  if (!dlg) return;
+  if (dlg.open) dlg.close();
+  dlg.hidden = true;
 }
 
 export async function initOnboarding() {
@@ -147,7 +158,7 @@ async function finishTraining() {
     });
   }
   await apiPut("/api/opui/onboarding/complete", { phase: "training" });
-  document.getElementById("onboarding-dialog")?.close();
+  closeOnboardingDialog();
 }
 
 function assetUrl(path) {
@@ -273,7 +284,7 @@ function bindTrainingNav() {
 
 async function afterOnboardingStep(res) {
   if (res?.completed) {
-    document.getElementById("onboarding-dialog")?.close();
+    closeOnboardingDialog();
     return;
   }
   showOnboardingStep(res?.phase || "training");
