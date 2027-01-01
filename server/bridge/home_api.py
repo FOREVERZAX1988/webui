@@ -180,7 +180,9 @@ def snapshot_home_core(*, started: bool | None = None) -> dict[str, Any]:
       "version_text": version,
       "update_available": update_available,
       "fetch_available": fetch_available,
-      "update_visible": bool(update_available or fetch_available),
+      # Native widgets/offroad_alerts.py:178-189 UpdateAlert.refresh() only
+      # checks UpdateAvailable; fetch_available stays for headless AGNOS flows.
+      "update_visible": bool(update_available),
       "new_description": slow.get("new_description") or "",
       "new_release_notes": slow.get("new_release_notes") or "",
       "alert_count": len(slow.get("offroad_alerts") or []),

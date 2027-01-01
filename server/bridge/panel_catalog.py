@@ -138,6 +138,7 @@ PANELS: list[dict[str, Any]] = [
       # sunnyconf pairing code — mirrors big UI device.py button_item_sp
       {"type": "custom", "custom": "device_pairing_code"},
       {"type": "separator"},
+      # [WebUI-only] eGPU/chestnut status card; native device.py has no such row.
       {"type": "custom", "custom": "chestnut_status"},
       {"type": "multiple_button", "param": "DeviceBootMode", "label": "Wake Up Behavior",
        "buttons": ["Default", "Offroad"], "layout": "inline",
@@ -152,8 +153,7 @@ PANELS: list[dict[str, Any]] = [
       {"type": "separator"},
       {"type": "dual_button",
        "left": {"label": "Quiet Mode", "param": "QuietMode", "toggle": True},
-       "right": {"label": "Driver Camera Preview", "action": "driver_view", "offroad_only": True,
-                 "desc": "Enable driver camera preview in Web UI while offroad. Turn off before driving."}},
+       "right": {"label": "Driver Camera Preview", "action": "driver_view", "offroad_only": True}},
       {"type": "dual_button",
        "left": {"label": "", "hidden": True},
        "right": {"label": "Onroad Preview", "action": "onroad_preview", "offroad_only": True}},
@@ -191,13 +191,15 @@ PANELS: list[dict[str, Any]] = [
   {
     "id": "sunnylink",
     "title": "Cloud",
-    "custom": "sunnylink",
+    # Native SP/layouts/settings/cloud.py:77-93: Cloud is a 4-row landing page;
+    # Send a Drive, sunnylink and Firehose open as pages inside it with a Back button.
     "widgets": [
-      # Native SP/layouts/settings/cloud.py:83-93 puts Firehose as a page inside
-      # Cloud rather than a top-level sidebar item. The home Firehose prompt also
-      # deep-links directly to the firehose page.
-      {"type": "subpanel", "target": "firehose", "label": "Firehose", "button": "OPEN",
+      {"type": "action", "action": "cloud_send_drive", "label": "Send a Drive", "button": "SELECT"},
+      {"type": "action", "action": "cloud_open_sunnylink", "label": "sunnylink", "button": "OPEN"},
+      {"type": "action", "action": "cloud_open_firehose", "label": "Firehose", "button": "OPEN",
        "desc": "Maximize your training data uploads to improve openpilot's driving models."},
+      {"type": "readonly", "param": "SupportName", "label": "Support Name",
+       "desc": "Give this name on Discord when you ask for help."},
     ],
   },
   {
@@ -342,6 +344,10 @@ PANELS: list[dict[str, Any]] = [
        "desc": "Delay before lateral control resumes after the turn signal ends.",
        "visible_if": {"param": "BlinkerPauseLateralControl", "eq": "1"}},
       {"type": "separator"},
+      # Native steering.py:110-118 / 131-148: Mazda angle EPS toggle, disabled while engaged.
+      {"type": "bool", "param": "MazdaEpsAngleMode", "label": "Steer by Angle",
+       "offroad_only": True, "disabled_if_engaged": True,
+       "desc": "Off steers by torque, like stock firmware. Changes only while disengaged. Onroad, steering restarts to switch."},
       {"type": "bool", "param": "EnforceTorqueControl", "label": "Enforce Torque Lateral Control",
        "offroad_only": True, "capability": "torque_allowed",
        "desc": "Enable this to enforce sunnypilot to steer with Torque lateral control."},
@@ -365,10 +371,19 @@ PANELS: list[dict[str, Any]] = [
     "id": "cruise",
     "title": "Cruise",
     "widgets": [
-      {"type": "bool", "param": "AlphaLongitudinalEnabled", "label": "sunnypilot Longitudinal Control (Alpha)",
+      # Native alpha_longitudinal_toggles.py:46-98: stock-cruise switch on Mazda
+      # radar-race platforms, alpha switch, radar method, then Set Speed Assist.
+      {"type": "bool", "param": "MazdaStockCruise", "label": "Use Mazda Cruise (MRCC)",
+       "offroad_only": True, "visible_if": {"param": "MazdaStockCruise", "ne": ""},
+       "desc": "Mazda's radar cruise controls the gas and brakes. sunnypilot steers. Turn this off to let sunnypilot control them. The radar and the car's emergency braking stay on. Changes only while disengaged."},
+      {"type": "bool", "param": "AlphaLongitudinalEnabled", "label": "Alpha Longitudinal",
        "needs_cycle": True, "offroad_only": True, "capability": "alpha_longitudinal",
        "confirm_enable_rich": True,
-       "desc": "WARNING: sunnypilot longitudinal control is in alpha for this car and may disable Automatic Emergency Braking (AEB). On this car, sunnypilot defaults to the car's built-in ACC instead of sunnypilot's longitudinal control. Enable this to switch to sunnypilot longitudinal control. Enabling Experimental mode is recommended when enabling sunnypilot longitudinal control alpha. Changing this setting will restart sunnypilot if the car is powered on."},
+       "desc": "WARNING: sunnypilot longitudinal control is in alpha for this car and may disable Automatic Emergency Braking (AEB).\n\nOn this car, sunnypilot defaults to the car's built-in ACC instead of sunnypilot's longitudinal control. Enable this to switch to sunnypilot longitudinal control. Changing this setting will restart sunnypilot if the car is powered on."},
+      {"type": "multiple_button", "param": "MazdaRadarMode", "label": "Radar Method",
+       "buttons": ["Radar Disabled", "Radar Active"], "layout": "stacked",
+       "visible_if": {"param": "MazdaRadarMode", "ne": ""},
+       "desc": "Radar Disabled: the default, tested method. Vision only.\nRadar Active: keeps the radar on for leads.\nChanges only while disengaged."},
       {"type": "bool", "param": "ExperimentalModeSetSpeed", "label": "Set Speed Assist",
        "capability": "longitudinal",
        "desc": "Drive toward your set speed and following distance whenever the driving model holds back. The model still makes every slowdown. The onroad button and a long press of the distance button switch it too."},
@@ -379,8 +394,14 @@ PANELS: list[dict[str, Any]] = [
        "icon": "selfdrive/assets/icons/speed_limit.png",
        "buttons": ["Aggressive", "Standard", "Relaxed"],
        "desc": "In aggressive mode, sunnypilot will follow lead cars closer and more confidently accelerate towards the max speed. Relaxed lets the driving model decide your speed, regardless of max speed. Relaxed is recommended. On supported cars, you can cycle through these personalities with your steering wheel distance button."},
-      {"type": "subpanel", "target": "cruise__following_profiles", "label": "Following Profile", "button": "CUSTOMIZE",
-       "desc": "Custom Following Profiles"},
+      # Native following_profile_toggles.py:78-82: inline section in Cruise, not a subpage.
+      {"type": "section", "label": "Following Profile"},
+      {"type": "bool", "param": "LongitudinalFollowingProfileEnabled", "label": "Custom Following Profiles",
+       "capability": "longitudinal",
+       "desc": "Replace the single following distance per personality with a speed-dependent profile. The follow time is interpolated over speed, so the gap can be shorter in town and longer on the highway."},
+      # [WebUI-only widget] Renders the three native personality preset pickers via
+      # the /api/opui/following-profile endpoint (native stores a JSON param).
+      {"type": "custom", "custom": "following_profile_inline"},
       {"type": "bool", "param": "IntelligentCruiseButtonManagement", "label": "Intelligent Cruise Button Management (ICBM) (Alpha)",
        "offroad_only": True, "dynamic_desc": "icbm",
        "desc": "When enabled, sunnypilot will attempt to manage the built-in cruise control buttons by emulating button presses for limited longitudinal control."},
@@ -433,11 +454,10 @@ PANELS: list[dict[str, Any]] = [
       {"type": "bool", "param": "CarrotNaviV2Enabled", "label": "Enable Carrot Navi v2 (7714)", "offroad_only": True,
        "visible_if": {"param": "CarrotEnabled", "eq": "1"},
        "desc": "Use the 7714 WebSocket v2 rich navigation stream (traffic, lanes, crossroad images)."},
-      {"type": "bool", "param": "CarrotAmapBlindSpotEnabled", "label": "Enable Carrot Blind Spot Data", "offroad_only": True,
-       "visible_if": {"param": "CarrotEnabled", "eq": "1"},
-       "desc": "Parse blind-spot / LiDAR / extBlinker fields from the 7706 UDP stream."},
+      # Native navigation.py:96-106,109-122: CarrotAmapBlindSpotEnabled and
+      # CarrotAtcBlinkerEnabled are always visible; only v2/nav-speed/haptic are
+      # gated on CarrotEnabled.
       {"type": "bool", "param": "CarrotAtcBlinkerEnabled", "label": "Carrot ATC Turn Signal",
-       "visible_if": {"param": "CarrotEnabled", "eq": "1"},
        "desc": "Let the Carrot app's turn instruction act as a turn signal. This reaches the car's real turn signal, so it is off by default."},
       {"type": "bool", "param": "CarrotNavCruiseSpeedEnabled", "label": "Navigation Cruise Speed", "default": True,
        "visible_if": {"param": "CarrotEnabled", "eq": "1"},
@@ -448,6 +468,11 @@ PANELS: list[dict[str, Any]] = [
        "min": 0, "max": 2, "step": 1,
        "visible_if": {"param": "CarrotEnabled", "eq": "1"},
        "desc": "Steering-wheel nudge when carrot decelerates for a speed camera. 0=off, 1/2 = lane-warning styles."},
+      {"type": "bool", "param": "CarrotAmapBlindSpotEnabled", "label": "Enable Carrot Blind Spot Data", "offroad_only": True,
+       "desc": "Parse blind-spot / LiDAR / extBlinker fields from the 7706 UDP stream."},
+      {"type": "custom", "custom": "carrot_navi_debug", "label": "Carrot Navi Debug",
+       "desc": "View the last navigation event summary handled by CarrotManager."},
+      # [WebUI-only] Carrot navigation HUD card placement knobs.
       {"type": "int", "param": "CarrotPanelSide", "label": "Carrot Panel Side", "default": 0,
        "min": 0, "max": 1, "step": 1,
        "visible_if": {"param": "CarrotEnabled", "eq": "1"},
@@ -456,10 +481,6 @@ PANELS: list[dict[str, Any]] = [
        "min": 10, "max": 100, "step": 1,
        "visible_if": {"param": "CarrotEnabled", "eq": "1"},
        "desc": "Opacity of the Carrot navigation HUD card, in percent (10-100). Lower values let the road image show through."},
-      {"type": "separator", "visible_if": {"param": "CarrotEnabled", "eq": "1"}},
-      {"type": "custom", "custom": "carrot_navi_debug", "label": "Carrot Navi Debug",
-       "visible_if": {"param": "CarrotEnabled", "eq": "1"},
-       "desc": "View the last navigation event summary handled by CarrotManager."},
     ],
   },
   {
@@ -469,36 +490,33 @@ PANELS: list[dict[str, Any]] = [
       {"type": "bool", "param": "CarrotWebEnabled", "label": "Carrot Web Panel", "offroad_only": True,
        "desc": "Serve the carrot tuning page (/nav_params) and four-corner radar visualisation (/radar) on port 8088."},
       {"type": "separator"},
+      # Native carrot_tuning.py:71-117,176-191: nine group rows, button "OPEN".
       {"type": "subpanel", "target": "navigation__carrot_tuning__start", "label": "Start / Engage",
-       "desc": "How openpilot engages cruise and which steering wheel buttons control it.", "button": "CUSTOMIZE"},
+       "desc": "How openpilot engages cruise and which steering wheel buttons control it.", "button": "OPEN"},
       {"type": "separator"},
       {"type": "subpanel", "target": "navigation__carrot_tuning__cruise", "label": "Cruise & Following",
-       "desc": "Following distance, longitudinal gains, acceleration limits and cruise behavior.", "button": "CUSTOMIZE"},
+       "desc": "Following distance, longitudinal gains, acceleration limits and cruise behavior.", "button": "OPEN"},
       {"type": "separator"},
       {"type": "subpanel", "target": "navigation__carrot_tuning__navi", "label": "Navigation",
-       "desc": "Navigation-based speed control, speed cameras, road limits and speed bumps.", "button": "CUSTOMIZE"},
+       "desc": "Navigation-based speed control, speed cameras, road limits and speed bumps.", "button": "OPEN"},
       {"type": "separator"},
       {"type": "subpanel", "target": "navigation__carrot_tuning__speed", "label": "Turns & Curves",
-       "desc": "Automatic turn, fork / merge and curve speed control.", "button": "CUSTOMIZE"},
+       "desc": "Automatic turn, fork / merge and curve speed control.", "button": "OPEN"},
       {"type": "separator"},
       {"type": "subpanel", "target": "navigation__carrot_tuning__tuning", "label": "Lateral Tuning",
-       "desc": "Steering geometry, MPC costs, torque tuning, lane change and blind spot.", "button": "CUSTOMIZE"},
+       "desc": "Steering geometry, MPC costs, torque tuning, lane change and blind spot.", "button": "OPEN"},
       {"type": "separator"},
       {"type": "subpanel", "target": "navigation__carrot_tuning__display", "label": "Display & Sound",
-       "desc": "Cluster HUD, on-screen overlays, sound, YouTube and map style.", "button": "CUSTOMIZE"},
+       "desc": "Cluster HUD, on-screen overlays, sound, YouTube and map style.", "button": "OPEN"},
       {"type": "separator"},
       {"type": "subpanel", "target": "navigation__carrot_tuning__vehicle", "label": "Vehicle",
-       "desc": "Vehicle-specific overrides and convenience options.", "button": "CUSTOMIZE"},
+       "desc": "Vehicle-specific overrides and convenience options.", "button": "OPEN"},
       {"type": "separator"},
       {"type": "subpanel", "target": "navigation__carrot_tuning__developer", "label": "Developer",
-       "desc": "Debug and diagnostic toggles. Use with caution.", "button": "CUSTOMIZE"},
+       "desc": "Debug and diagnostic toggles. Use with caution.", "button": "OPEN"},
       {"type": "separator"},
       {"type": "subpanel", "target": "carrot__egpu", "label": "eGPU",
-       "desc": "eGPU status and configuration.", "button": "EGPU"},
-      {"type": "separator"},
-      {"type": "action", "label": "Reset Carrot Tuning",
-       "desc": "Restore every Carrot tuning parameter on this page to its compiled-in default.",
-       "action": "carrot_tuning_reset", "confirm": "Reset all Carrot tuning parameters to defaults?", "button": "RESET"},
+       "desc": "eGPU / big model status and configuration.", "button": "OPEN"},
     ],
   },
   {
@@ -567,10 +585,11 @@ PANELS: list[dict[str, Any]] = [
        "min": 0, "max": 120, "step": 10, "label_format": "interactivity_timeout",
        "desc": "Apply a custom timeout for settings UI. This is the time after which settings UI closes automatically if user is not interacting with the screen.",
        "layout": "inline"},
-      {"type": "bool", "param": "HomeShowActiveModel", "label": "Show Driving Model on Home Screen",
-       "desc": "Name the active driving model on the offroad home screen."},
+      # Native display.py:98-107: Hide Firehose Prompt precedes Show Driving Model.
       {"type": "bool", "param": "HideFirehosePrompt", "label": "Hide Firehose Prompt",
        "desc": "Hide the Firehose prompt on the home screen. The prompt will not be rendered when this is enabled."},
+      {"type": "bool", "param": "HomeShowActiveModel", "label": "Show Driving Model on Home Screen",
+       "desc": "Name the active driving model on the offroad home screen."},
       {"type": "bool", "param": "ScreenSaverEnabled", "label": "Screen Saver",
        "desc": "Show a screen saver when the device is offroad and idle, instead of turning the screen off."},
       {"type": "option", "param": "ScreenSaverTimeout", "label": "Screen Saver Duration",
@@ -578,6 +597,7 @@ PANELS: list[dict[str, Any]] = [
        "desc": "How long the screen saver runs before the screen turns off.",
        "visible_if": {"param": "ScreenSaverEnabled", "eq": "1"}},
       {"type": "separator"},
+      # [WebUI-only] Camera streaming / headless controls (no big UI equivalent).
       {"type": "custom", "custom": "stream_headless_mode", "desc_i18n": "webui_headless_mode_desc"},
       {"type": "custom", "custom": "stream_preview_quality", "desc_i18n": "webui_preview_quality_desc"},
       {"type": "custom", "custom": "stream_webcodecs"},
@@ -647,20 +667,21 @@ PANELS: list[dict[str, Any]] = [
        "desc": "Remote SSH from anywhere via Tailscale. Enable, then scan the QR with the Tailscale app on your phone. Works over LTE too. An AGNOS update with tailscaled is required."},
       {"type": "action", "action": "tailscale_qr", "label": "Pairing QR Code", "button": "SHOW",
        "desc": "Reopen the Tailscale pairing QR and the SSH address while Remote SSH is enabled."},
-      {"type": "readonly", "param": "NetworkAddress", "label": "Network Address"},
-      {"type": "custom", "custom": "params_backup", "label": "Settings Backup"},
+      # Native stock/developer.py:152-165 + sunnypilot/layouts/settings/developer.py:79-80.
+      {"type": "bool", "param": "AgentEnabled", "label": "AI Agent", "offroad_only": True,
+       "desc": "Built-in AI agent (opencode). Offroad only; browser access on port 5095; the password is shown in the next row. Vehicle-control parameters are hard-blocked. Requires an AGNOS update with opencode."},
+      # [WebUI-only] Native shows "Set / Reset" as one dual_button_item right after
+      # AI Agent; the web UI uses a text field + reset action to preserve both flows.
+      {"type": "text", "param": "AgentPassword", "label": "Agent Password", "maxlength": 64,
+       "desc": "Web login for the AI agent browser page (port 5095): username is always opencode, the password is shown below. Set to type a custom one; Reset to generate a random one. The change takes effect within a minute, when the agent restarts."},
+      {"type": "action", "action": "agent_password_reset", "label": "Agent Password Reset", "button": "RESET",
+       "desc": "Generate a new random web login password for the AI agent browser page (port 5095)."},
       {"type": "bool", "param": "JoystickDebugMode", "label": "Joystick Debug Mode",
        "offroad_only": True, "capability": "not_release"},
       {"type": "bool", "param": "LongitudinalManeuverMode", "label": "Longitudinal Maneuver Mode",
        "offroad_only": True, "capability": "longitudinal_not_release"},
       {"type": "bool", "param": "LateralManeuverMode", "label": "Lateral Maneuver Mode",
        "offroad_only": True, "capability": "not_release"},
-      {"type": "bool", "param": "AgentEnabled", "label": "AI Agent", "offroad_only": True,
-       "desc": "Built-in AI agent (opencode). Offroad only; browser access on port 5095; the password is shown in the next row. Vehicle-control parameters are hard-blocked. Requires an AGNOS update with opencode."},
-      {"type": "text", "param": "AgentPassword", "label": "Agent Password", "maxlength": 64,
-       "desc": "Web login for the AI agent browser page (port 5095): username is always opencode, the password is shown below. Set to type a custom one; Reset to generate a random one. The change takes effect within a minute, when the agent restarts."},
-      {"type": "action", "action": "agent_password_reset", "label": "Agent Password Reset", "button": "RESET",
-       "desc": "Generate a new random web login password for the AI agent browser page (port 5095)."},
       {"type": "bool", "param": "ShowDebugInfo", "label": "UI Debug Mode", "capability": "not_release"},
       {"type": "bool", "param": "ShowAdvancedControls", "label": "Show Advanced Controls",
        "desc": "Toggle visibility of advanced sunnypilot controls. This only changes the visibility of the toggles; it does not change the actual enabled/disabled state."},
@@ -672,6 +693,17 @@ PANELS: list[dict[str, Any]] = [
        "visible_if": {"param": "ShowAdvancedControls", "eq": "1"}},
       {"type": "bool", "param": "QuickBootToggle", "label": "Quickboot Mode",
        "visible_if": {"param": "ShowAdvancedControls", "eq": "1"}, "capability": "not_release_or_tested"},
+      # Native developer.py:66,74: EPS Firmware is Mazda-only, Radar Race Test
+      # is gated by race_probe_page.offered.
+      {"type": "action", "action": "eps_flash", "label": "EPS Firmware", "button": "OPEN",
+       "offroad_only": True, "visible_if": {"state": "is_mazda"},
+       "desc": "Back up, update and restore the Mazda EPS firmware. Parked only."},
+      {"type": "action", "action": "radar_race_test", "label": "Radar Race Test", "button": "OPEN",
+       "offroad_only": True, "visible_if": {"state": "radar_race_offered"},
+       "desc": "Find where the engine computer reads the radar, for a cruise fault under the radar method. Parked with the engine running, up to 40 minutes. Offroad only: use Enable Always Offroad in Device, then start the engine."},
+      # [WebUI-only] Functional web-only entries below (native has no equivalent rows).
+      {"type": "readonly", "param": "NetworkAddress", "label": "Network Address"},
+      {"type": "custom", "custom": "params_backup", "label": "Settings Backup"},
       {"type": "action", "action": "developer_error_log", "label": "Error Log", "button": "VIEW",
        "capability": "not_release"},
     ],
@@ -695,1646 +727,339 @@ PANELS = [_by_id[panel_id] for panel_id in _PANEL_ORDER]
 PANELS.append(_by_id["firehose"])
 
 SUBPANELS: dict[str, dict[str, Any]] = {
+  # [coverage-only] Not reachable from the UI: native big UI parity lives in
+  # PANELS["carrot"] and navigation__carrot_tuning__*. Kept so the carrot_tuning_api
+  # contract tests still see every registered nav_params key.
   "navigation__carrot_tuning": {
     "id": "navigation__carrot_tuning",
     "title": "Carrot Tuning",
     "parent": "navigation",
     "widgets": [
-      {
-        "type": "subpanel",
-        "target": "navigation__carrot_tuning__start",
-        "label": "Start / Engage",
-        "desc": "How openpilot engages cruise and which steering wheel buttons control it.",
-        "button": "CUSTOMIZE"
-      },
-      {
-        "type": "separator"
-      },
-      {
-        "type": "subpanel",
-        "target": "navigation__carrot_tuning__cruise",
-        "label": "Cruise & Following",
-        "desc": "Following distance, longitudinal gains, acceleration limits and cruise behavior.",
-        "button": "CUSTOMIZE"
-      },
-      {
-        "type": "separator"
-      },
-      {
-        "type": "subpanel",
-        "target": "navigation__carrot_tuning__navi",
-        "label": "Navigation",
-        "desc": "Navigation-based speed control, speed cameras, road limits and speed bumps.",
-        "button": "CUSTOMIZE"
-      },
-      {
-        "type": "separator"
-      },
-      {
-        "type": "subpanel",
-        "target": "navigation__carrot_tuning__speed",
-        "label": "Turns & Curves",
-        "desc": "Automatic turn, fork / merge and curve speed control.",
-        "button": "CUSTOMIZE"
-      },
-      {
-        "type": "separator"
-      },
-      {
-        "type": "subpanel",
-        "target": "navigation__carrot_tuning__tuning",
-        "label": "Lateral Tuning",
-        "desc": "Steering geometry, MPC costs, torque tuning, lane change and blind spot.",
-        "button": "CUSTOMIZE"
-      },
-      {
-        "type": "separator"
-      },
-      {
-        "type": "subpanel",
-        "target": "navigation__carrot_tuning__display",
-        "label": "Display & Sound",
-        "desc": "Cluster HUD, on-screen overlays, sound, YouTube and map style.",
-        "button": "CUSTOMIZE"
-      },
-      {
-        "type": "separator"
-      },
-      {
-        "type": "subpanel",
-        "target": "navigation__carrot_tuning__vehicle",
-        "label": "Vehicle",
-        "desc": "Vehicle-specific overrides and convenience options.",
-        "button": "CUSTOMIZE"
-      },
-      {
-        "type": "separator"
-      },
-      {
-        "type": "subpanel",
-        "target": "navigation__carrot_tuning__developer",
-        "label": "Developer",
-        "desc": "Debug and diagnostic toggles. Use with caution.",
-        "button": "CUSTOMIZE"
-      },
-      {
-        "type": "separator"
-      },
-      {
-        "type": "action",
-        "label": "Reset Carrot Tuning",
-        "desc": "Restore every Carrot tuning parameter on this page to its compiled-in default.",
-        "action": "carrot_tuning_reset",
-        "confirm": "Reset all Carrot tuning parameters to defaults?",
-        "button": "RESET"
-      },
+      {"type": "subpanel", "target": "navigation__carrot_tuning__start", "label": "Start / Engage"},
+      {"type": "subpanel", "target": "navigation__carrot_tuning__cruise", "label": "Cruise & Following"},
+      {"type": "subpanel", "target": "navigation__carrot_tuning__navi", "label": "Navigation"},
+      {"type": "subpanel", "target": "navigation__carrot_tuning__speed", "label": "Turns & Curves"},
+      {"type": "subpanel", "target": "navigation__carrot_tuning__tuning", "label": "Lateral Tuning"},
+      {"type": "subpanel", "target": "navigation__carrot_tuning__display", "label": "Display & Sound"},
+      {"type": "subpanel", "target": "navigation__carrot_tuning__vehicle", "label": "Vehicle"},
+      {"type": "subpanel", "target": "navigation__carrot_tuning__developer", "label": "Developer"},
+      {"type": "subpanel", "target": "carrot__egpu", "label": "eGPU"},
+      {"type": "readonly", "param": "AlwaysLateral", "label": "AlwaysLateral"},
+      {"type": "readonly", "param": "AutoTurnInNotRoadEdge", "label": "AutoTurnInNotRoadEdge"},
+      {"type": "readonly", "param": "BsdDelayTime", "label": "BsdDelayTime"},
+      {"type": "readonly", "param": "CameraYawTrimDeg", "label": "CameraYawTrimDeg"},
+      {"type": "readonly", "param": "CarrotBrakingGapEnabled", "label": "CarrotBrakingGapEnabled"},
+      {"type": "readonly", "param": "CarrotCruiseAccelEnabled", "label": "CarrotCruiseAccelEnabled"},
+      {"type": "readonly", "param": "CarrotCruiseCoastingEnabled", "label": "CarrotCruiseCoastingEnabled"},
+      {"type": "readonly", "param": "CarrotCruiseCoastingPercent", "label": "CarrotCruiseCoastingPercent"},
+      {"type": "readonly", "param": "CarrotCutinAlertEnabled", "label": "CarrotCutinAlertEnabled"},
+      {"type": "readonly", "param": "CarrotCutinPredecelEnabled", "label": "CarrotCutinPredecelEnabled"},
+      {"type": "readonly", "param": "CarrotCutoutReliefEnabled", "label": "CarrotCutoutReliefEnabled"},
+      {"type": "readonly", "param": "CarrotException", "label": "CarrotException"},
+      {"type": "readonly", "param": "CarrotFastRadarEnabled", "label": "CarrotFastRadarEnabled"},
+      {"type": "readonly", "param": "CarrotGapRecoveryEnabled", "label": "CarrotGapRecoveryEnabled"},
+      {"type": "readonly", "param": "CarrotLateralReadinessEnabled", "label": "CarrotLateralReadinessEnabled"},
+      {"type": "readonly", "param": "CarrotLeadPreviewEnabled", "label": "CarrotLeadPreviewEnabled"},
+      {"type": "readonly", "param": "CarrotRadarOnlyWarningEnabled", "label": "CarrotRadarOnlyWarningEnabled"},
+      {"type": "readonly", "param": "CarrotRecoveryEnabled", "label": "CarrotRecoveryEnabled"},
+      {"type": "readonly", "param": "CarrotStoppingLeadEnabled", "label": "CarrotStoppingLeadEnabled"},
+      {"type": "readonly", "param": "CarrotTrafficLightFusionEnabled", "label": "CarrotTrafficLightFusionEnabled"},
+      {"type": "readonly", "param": "CarrotTrafficStopProfileEnabled", "label": "CarrotTrafficStopProfileEnabled"},
+      {"type": "readonly", "param": "CarrotTurnAccelEnabled", "label": "CarrotTurnAccelEnabled"},
+      {"type": "readonly", "param": "CarrotYouTubeLive", "label": "CarrotYouTubeLive"},
+      {"type": "readonly", "param": "CarrotYouTubeQuality", "label": "CarrotYouTubeQuality"},
+      {"type": "readonly", "param": "CarrotYouTubeTimestamp", "label": "CarrotYouTubeTimestamp"},
+      {"type": "readonly", "param": "ContinuousLaneChange", "label": "ContinuousLaneChange"},
+      {"type": "readonly", "param": "CruiseMaxVals0", "label": "CruiseMaxVals0"},
+      {"type": "readonly", "param": "CruiseMaxVals1", "label": "CruiseMaxVals1"},
+      {"type": "readonly", "param": "CruiseMaxVals2", "label": "CruiseMaxVals2"},
+      {"type": "readonly", "param": "CruiseMaxVals3", "label": "CruiseMaxVals3"},
+      {"type": "readonly", "param": "CruiseMaxVals4", "label": "CruiseMaxVals4"},
+      {"type": "readonly", "param": "CruiseMaxVals5", "label": "CruiseMaxVals5"},
+      {"type": "readonly", "param": "CruiseMaxVals6", "label": "CruiseMaxVals6"},
+      {"type": "readonly", "param": "CustomSR", "label": "CustomSR"},
+      {"type": "readonly", "param": "HotspotOnBoot", "label": "HotspotOnBoot"},
+      {"type": "readonly", "param": "LaneChangeDelay", "label": "LaneChangeDelay"},
+      {"type": "readonly", "param": "LaneChangeNeedTorque", "label": "LaneChangeNeedTorque"},
+      {"type": "readonly", "param": "LaneLineCheck", "label": "LaneLineCheck"},
+      {"type": "readonly", "param": "LatMpcAccelCost", "label": "LatMpcAccelCost"},
+      {"type": "readonly", "param": "LatMpcInputOffset", "label": "LatMpcInputOffset"},
+      {"type": "readonly", "param": "LatMpcJerkCost", "label": "LatMpcJerkCost"},
+      {"type": "readonly", "param": "LatMpcMotionCost", "label": "LatMpcMotionCost"},
+      {"type": "readonly", "param": "LatMpcPathCost", "label": "LatMpcPathCost"},
+      {"type": "readonly", "param": "LatMpcSteeringRateCost", "label": "LatMpcSteeringRateCost"},
+      {"type": "readonly", "param": "LatSmoothSec", "label": "LatSmoothSec"},
+      {"type": "readonly", "param": "LateralTorqueAccelFactor", "label": "LateralTorqueAccelFactor"},
+      {"type": "readonly", "param": "LateralTorqueCustom", "label": "LateralTorqueCustom"},
+      {"type": "readonly", "param": "LateralTorqueFriction", "label": "LateralTorqueFriction"},
+      {"type": "readonly", "param": "LateralTorqueKd", "label": "LateralTorqueKd"},
+      {"type": "readonly", "param": "LateralTorqueKf", "label": "LateralTorqueKf"},
+      {"type": "readonly", "param": "LateralTorqueKiV", "label": "LateralTorqueKiV"},
+      {"type": "readonly", "param": "LateralTorqueKpV", "label": "LateralTorqueKpV"},
+      {"type": "readonly", "param": "LeadAccelResponseTF1", "label": "LeadAccelResponseTF1"},
+      {"type": "readonly", "param": "LeadAccelResponseTF2", "label": "LeadAccelResponseTF2"},
+      {"type": "readonly", "param": "LeadAccelResponseTF3", "label": "LeadAccelResponseTF3"},
+      {"type": "readonly", "param": "LeadAccelResponseTF4", "label": "LeadAccelResponseTF4"},
+      {"type": "readonly", "param": "LeadBrakeLights", "label": "LeadBrakeLights"},
+      {"type": "readonly", "param": "LongActuatorDelay", "label": "LongActuatorDelay"},
+      {"type": "readonly", "param": "LongTuningKf", "label": "LongTuningKf"},
+      {"type": "readonly", "param": "LongTuningKiV", "label": "LongTuningKiV"},
+      {"type": "readonly", "param": "LongTuningKpV", "label": "LongTuningKpV"},
+      {"type": "readonly", "param": "LoudBlindspotAlert", "label": "LoudBlindspotAlert"},
+      {"type": "readonly", "param": "LoudBlindspotAlertMuteAtStandstill", "label": "LoudBlindspotAlertMuteAtStandstill"},
+      {"type": "readonly", "param": "LoudBlindspotAlertWhenDisengaged", "label": "LoudBlindspotAlertWhenDisengaged"},
+      {"type": "readonly", "param": "MapboxStyle", "label": "MapboxStyle"},
+      {"type": "readonly", "param": "NewLaneWidthDiff", "label": "NewLaneWidthDiff"},
+      {"type": "readonly", "param": "PathOffset", "label": "PathOffset"},
+      {"type": "readonly", "param": "RecordRoadCam", "label": "RecordRoadCam"},
+      {"type": "readonly", "param": "RelaxedFollow", "label": "RelaxedFollow"},
+      {"type": "readonly", "param": "RelaxedJerkAcceleration", "label": "RelaxedJerkAcceleration"},
+      {"type": "readonly", "param": "ShareData", "label": "ShareData"},
+      {"type": "readonly", "param": "ShowCameraWithCluster", "label": "ShowCameraWithCluster"},
+      {"type": "readonly", "param": "ShowCustomBrightness", "label": "ShowCustomBrightness"},
+      {"type": "readonly", "param": "ShowDateTime", "label": "ShowDateTime"},
+      {"type": "readonly", "param": "ShowDebugUI", "label": "ShowDebugUI"},
+      {"type": "readonly", "param": "ShowDeviceState", "label": "ShowDeviceState"},
+      {"type": "readonly", "param": "ShowLaneInfo", "label": "ShowLaneInfo"},
+      {"type": "readonly", "param": "ShowModelView", "label": "ShowModelView"},
+      {"type": "readonly", "param": "ShowPathColor", "label": "ShowPathColor"},
+      {"type": "readonly", "param": "ShowPathColorCruiseOff", "label": "ShowPathColorCruiseOff"},
+      {"type": "readonly", "param": "ShowPathColorLane", "label": "ShowPathColorLane"},
+      {"type": "readonly", "param": "ShowPathEnd", "label": "ShowPathEnd"},
+      {"type": "readonly", "param": "ShowPathMode", "label": "ShowPathMode"},
+      {"type": "readonly", "param": "ShowPathModeLane", "label": "ShowPathModeLane"},
+      {"type": "readonly", "param": "ShowPlotMode", "label": "ShowPlotMode"},
+      {"type": "readonly", "param": "ShowRadarInfo", "label": "ShowRadarInfo"},
+      {"type": "readonly", "param": "ShowRouteInfo", "label": "ShowRouteInfo"},
+      {"type": "readonly", "param": "ShowTpms", "label": "ShowTpms"},
+      {"type": "readonly", "param": "SideRadarMinDist", "label": "SideRadarMinDist"},
+      {"type": "readonly", "param": "SoftwareMenu", "label": "SoftwareMenu"},
+      {"type": "readonly", "param": "SoundLanguageSetting", "label": "SoundLanguageSetting"},
+      {"type": "readonly", "param": "SteerActuatorDelay", "label": "SteerActuatorDelay"},
+      {"type": "readonly", "param": "SteerRatioRate", "label": "SteerRatioRate"},
+      {"type": "readonly", "param": "StockBlinkerCtrl", "label": "StockBlinkerCtrl"},
+      {"type": "readonly", "param": "TrafficFollow", "label": "TrafficFollow"},
+      {"type": "readonly", "param": "TrafficJerkAcceleration", "label": "TrafficJerkAcceleration"},
+      {"type": "readonly", "param": "TrafficModeEnabled", "label": "TrafficModeEnabled"},
+      {"type": "readonly", "param": "UseWideCamera", "label": "UseWideCamera"},
     ],
   },
-
   "navigation__carrot_tuning__start": {
     "id": "navigation__carrot_tuning__start",
     "title": "Start / Engage",
     "parent": "carrot",
-    "widgets": [{
-        "type": "section",
-        "label": "Auto Start / Cruise"
-      },{
-        "type": "int",
-        "param": "CruiseEcoControl",
-        "label": "Eco Cruise Control",
-        "desc": "Adjust the Cruise Eco Control setting.",
-        "min": 0,
-        "max": 3,
-        "step": 1,
-      },{
-        "type": "separator"
-      },        {"type": "section", "label": "Auto Gas"},    {"type": "int", "param": "AutoGasSyncSpeed", "label": "Auto Gas Sync Speed",
-     "desc": "Speed at which cruise set speed is re-synchronized. Tesla BYD only.",
-    "min": 0, "max": 200, "step": 5}],
+    "widgets": [
+      {"type": "section", "label": "Auto Start / Cruise"},
+      {"type": "section", "label": "Auto Gas"},
+      {"type": "option", "param": "AutoGasSyncSpeed", "label": "Auto Gas Sync Speed", "min": 0, "max": 200, "step": 5, "desc": "Speed at which cruise set speed is re-synchronized. Tesla BYD only."},
+      {"type": "option", "param": "CruiseEcoControl", "label": "Eco Cruise Control", "min": 0, "max": 3, "step": 1},
+    ],
   },
-
   "navigation__carrot_tuning__cruise": {
     "id": "navigation__carrot_tuning__cruise",
     "title": "Cruise & Following",
     "parent": "carrot",
     "widgets": [
-      {
-        "type": "section",
-        "label": "Following Distance"
-      },
-      {
-        "type": "section",
-        "label": "Carrot Following Profiles"
-      },
-      {
-        "type": "float",
-        "param": "TrafficFollow",
-        "label": "Traffic Follow Time",
-        "desc": "How closely openpilot follows the car in front in dense traffic (seconds). Lower is closer.",
-        "min": 0.1,
-        "max": 3.0,
-        "step": 0.05,
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "float",
-        "param": "RelaxedFollow",
-        "label": "Relaxed Follow Time",
-        "desc": "Following time used when relaxed following is active (seconds).",
-        "min": 0.1,
-        "max": 4.0,
-        "step": 0.05,
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "float",
-        "param": "TrafficJerkAcceleration",
-        "label": "Traffic Jerk Acceleration",
-        "desc": "Acceleration limit used while closing on a slower vehicle in traffic (percent).",
-        "min": 0.0,
-        "max": 200.0,
-        "step": 5.0,
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "float",
-        "param": "RelaxedJerkAcceleration",
-        "label": "Relaxed Jerk Acceleration",
-        "desc": "Acceleration limit used when relaxed following is active (percent).",
-        "min": 0.0,
-        "max": 200.0,
-        "step": 5.0,
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "int",
-        "param": "SteerRatioRate",
-        "label": "Steer Ratio Rate",
-        "desc": "Rate at which the steering ratio adapts to the current speed (percent).",
-        "min": 0,
-        "max": 300,
-        "step": 5,
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "section",
-        "label": "Carrot Cruise Coasting"
-      },
-      {
-        "type": "bool",
-        "param": "CarrotCruiseCoastingEnabled",
-        "label": "Enable Cruise Coasting",
-        "desc": "Release the cruise overspeed brake within a bounded margin instead of braking hard.",
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "int",
-        "param": "CarrotCruiseCoastingPercent",
-        "label": "Cruise Coasting Margin",
-        "desc": "How far over the speed limit coasting may go before braking (percent).",
-        "min": 0,
-        "max": 50,
-        "step": 1,
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "bool",
-        "param": "CarrotCruiseAccelEnabled",
-        "label": "Enable Cruise Acceleration Tuning",
-        "desc": "Use the custom acceleration limits below while cruising.",
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "bool",
-        "param": "CarrotBrakingGapEnabled",
-        "label": "Enable Braking Gap Tuning",
-        "desc": "Use the custom braking gap behaviour below.",
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "bool",
-        "param": "CarrotTurnAccelEnabled",
-        "label": "Enable Turn Acceleration Tuning",
-        "desc": "Use the custom acceleration limits in turns.",
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "bool",
-        "param": "CarrotCutoutReliefEnabled",
-        "label": "Enable Cutout Relief",
-        "desc": "Soften the braking when a lead vehicle cuts out of the lane.",
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "bool",
-        "param": "CarrotStoppingLeadEnabled",
-        "label": "Enable Stopping Lead Handling",
-        "desc": "Use the dedicated behaviour for a lead vehicle that stops.",
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "section",
-        "label": "Carrot Traffic Alerts"
-      },
-      {
-        "type": "bool",
-        "param": "CarrotCutinAlertEnabled",
-        "label": "Enable Cut-in Alert",
-        "desc": "Warn when a vehicle cuts into your lane ahead.",
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "bool",
-        "param": "CarrotCutinPredecelEnabled",
-        "label": "Enable Cut-in Pre-deceleration",
-        "desc": "Ease off the accelerator when a cut-in is detected.",
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "bool",
-        "param": "CarrotGapRecoveryEnabled",
-        "label": "Enable Gap Recovery",
-        "desc": "Recover the desired gap after another vehicle merges in front.",
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "bool",
-        "param": "CarrotRecoveryEnabled",
-        "label": "Enable Recovery Terminal",
-        "desc": "Serve the standalone recovery web terminal on port 6999.",
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "bool",
-        "param": "CarrotRadarOnlyWarningEnabled",
-        "label": "Radar-only Warning",
-        "desc": "Give collision warnings from radar data only.",
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "bool",
-        "param": "CarrotFastRadarEnabled",
-        "label": "Fast Radar Processing",
-        "desc": "Use the faster radar processing path.",
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "bool",
-        "param": "TrafficModeEnabled",
-        "label": "Enable Traffic Mode",
-        "desc": "Use the traffic-specific following and acceleration behaviour.",
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "bool",
-        "param": "CarrotTrafficStopProfileEnabled",
-        "label": "Traffic Stop Profile",
-        "desc": "Use a dedicated profile for stopped traffic.",
-        "visible_if": {"param": "CarrotEnabled", "eq" : "1"}
-      },
-      {
-        "type": "bool",
-        "param": "CarrotTrafficLightFusionEnabled",
-        "label": "Traffic Light Fusion",
-        "desc": "Fuse traffic light readings from multiple sources.",
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "bool",
-        "param": "CarrotLateralReadinessEnabled",
-        "label": "Lateral Readiness",
-        "desc": "Only steer when the lateral controller reports it is ready.",
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "bool",
-        "param": "CarrotLeadPreviewEnabled",
-        "label": "Lead Preview",
-        "desc": "Show a preview of the lead vehicle in the model input.",
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "bool",
-        "param": "LeadBrakeLights",
-        "label": "Lead Brake Lights",
-        "desc": "Display and log a lead brake-lamp candidate (display only).",
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "bool",
-        "param": "LoudBlindspotAlert",
-        "label": "Loud Blindspot Alert",
-        "desc": "Play a loud sound when a blindspot vehicle is detected.",
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "bool",
-        "param": "LoudBlindspotAlertWhenDisengaged",
-        "label": "Loud Blindspot Alert When Disengaged",
-        "desc": "Keep the loud blindspot alert while openpilot is disengaged.",
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-      {
-        "type": "bool",
-        "param": "LoudBlindspotAlertMuteAtStandstill",
-        "label": "Mute Blindspot Alert At Standstill",
-        "desc": "Mute the loud blindspot alert while stopped.",
-        "visible_if": {"param": "CarrotEnabled", "eq": "1"}
-      },
-            {
-        "type": "int",
-        "param": "CruiseGapLevels",
-        "label": "Cruise Gap Levels",
-        "desc": "How many follow-gap levels the distance button cycles (2-4). A value below the vehicle's maximum shortens the cycle; leave at 4 for the full range.",
-        "min": 2,
-        "max": 4,
-        "step": 1,
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        }
-      },
-      {
-        "type": "int",
-        "param": "CruiseSpeedUnit",
-        "label": "Cruise Speed Unit",
-        "desc": "Speed step unit for the cruise buttons.",
-        "min": 1,
-        "max": 20,
-        "step": 1,
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        }
-      },
-      {
-        "type": "int",
-        "param": "CruiseSpeedUnitBasic",
-        "label": "Cruise Speed Unit (Basic)",
-        "desc": "Basic increment applied on a short press.",
-        "min": 1,
-        "max": 20,
-        "step": 1,
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        }
-      },
-      {
-        "type": "int",
-        "param": "CruiseSpeed1",
-        "label": "Cruise Speed 1",
-        "desc": "First preset cruise speed.",
-        "min": 0,
-        "max": 200,
-        "step": 1,
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        }
-      },
-      {
-        "type": "int",
-        "param": "CruiseSpeed2",
-        "label": "Cruise Speed 2",
-        "desc": "Second preset cruise speed.",
-        "min": 0,
-        "max": 200,
-        "step": 1,
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        }
-      },
-      {
-        "type": "int",
-        "param": "CruiseSpeed3",
-        "label": "Cruise Speed 3",
-        "desc": "Third preset cruise speed.",
-        "min": 0,
-        "max": 200,
-        "step": 1,
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        }
-      },
-      {
-        "type": "int",
-        "param": "CruiseSpeed4",
-        "label": "Cruise Speed 4",
-        "desc": "Fourth preset cruise speed.",
-        "min": 0,
-        "max": 200,
-        "step": 1,
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        }
-      },
-      {
-        "type": "int",
-        "param": "CruiseSpeed5",
-        "label": "Cruise Speed 5",
-        "desc": "Fifth preset cruise speed.",
-        "min": 0,
-        "max": 200,
-        "step": 1,
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        }
-      },
-      {
-        "type": "int",
-        "param": "CruiseButtonMode",
-        "label": "Cruise Button Mode",
-        "desc": "How the cruise buttons behave (long-press behaviour and steps).",
-        "min": 0,
-        "max": 3,
-        "step": 1,
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        }
-      },
-      {
-        "type": "int",
-        "param": "CruiseButtonLongDelay",
-        "label": "Cruise Button Long Delay",
-        "desc": "Frames before a press counts as long.",
-        "min": 10,
-        "max": 100,
-        "step": 1,
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        }
-      },
-      {
-        "type": "int",
-        "param": "CancelButtonMode",
-        "label": "Cancel Button Mode",
-        "desc": "What the cancel button does while engaged.",
-        "min": 0,
-        "max": 3,
-        "step": 1,
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        }
-      },
-      {
-        "type": "int",
-        "param": "LfaButtonMode",
-        "label": "LFA Button Mode",
-        "desc": "What the LFA button does.",
-        "min": 0,
-        "max": 2,
-        "step": 1,
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        }
-      },
-      {
-        "type": "int",
-        "param": "CruiseOnDist",
-        "label": "Cruise On Distance",
-        "desc": "Distance (percent of a base) at which auto-cruise engages.",
-        "min": 0,
-        "max": 200,
-        "step": 1,
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        }
-      },
-      {
-        "type": "int",
-        "param": "ApplyModelSpeed",
-        "label": "Apply Model Speed",
-        "desc": "Blend the model's desired speed into the cruise target (percent).",
-        "min": 0,
-        "max": 100,
-        "step": 1,
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        }
-      },
-      {
-        "type": "int",
-        "param": "AutoEngage",
-        "label": "Auto Engage",
-        "desc": "Automatically engage lateral control when cruise engages.",
-        "min": 0,
-        "max": 2,
-        "step": 1,
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        }
-      },
-{
-        "type": "int",
-        "param": "TFollowGap1",
-        "label": "Follow Time Gap 1",
-        "desc": "Adjust the T Follow Gap1 setting.",
-        "min": 50,
-        "max": 300,
-        "step": 5, "label_format": "lagd_delay",
-      },
-      {
-        "type": "int",
-        "param": "TFollowGap2",
-        "label": "Follow Time Gap 2",
-        "desc": "Adjust the T Follow Gap2 setting.",
-        "min": 50,
-        "max": 300,
-        "step": 5, "label_format": "lagd_delay",
-      },
-      {
-        "type": "int",
-        "param": "TFollowGap3",
-        "label": "Follow Time Gap 3",
-        "desc": "Adjust the T Follow Gap3 setting.",
-        "min": 50,
-        "max": 300,
-        "step": 5, "label_format": "lagd_delay",
-      },
-      {
-        "type": "int",
-        "param": "TFollowGap4",
-        "label": "Follow Time Gap 4",
-        "desc": "Adjust the T Follow Gap4 setting.",
-        "min": 50,
-        "max": 300,
-        "step": 5, "label_format": "lagd_delay",
-      },
-      
-      {
-        "type": "int",
-        "param": "DynamicTFollowLC",
-        "label": "Dynamic Follow Time on Lane Change",
-        "desc": "Adjust the Dynamic T Follow L C setting.",
-        "min": 0,
-        "max": 200,
-        "step": 5, "label_format": "lagd_delay",
-      },
-      {
-        "type": "separator"
-      },
-      {
-        "type": "section",
-        "label": "Longitudinal Gains"
-      },
-      {
-        "type": "int",
-        "param": "LeadAccelResponse",
-        "label": "Lead Acceleration Response",
-        "desc": "Adjust the Lead Accel Response setting.",
-        "min": -100,
-        "max": 100,
-        "step": 5,
-      },
-      
-      {
-        "type": "int",
-        "param": "TFollowDecelBoost",
-        "label": "Follow Deceleration Boost",
-        "desc": "Adjust the T Follow Decel Boost setting.",
-        "min": 0,
-        "max": 200,
-        "step": 5,
-      },
-      {
-        "type": "separator"
-      },
-      {
-        "type": "section",
-        "label": "Weather Adaptation"
-      },
-      {
-        "type": "bool",
-        "param": "WeatherOffsetsEnabled",
-        "label": "Weather Adaptation",
-        "desc": "Lengthen the follow time, widen the stopped gap and lower the accel and lateral limits in bad weather. All offsets default to zero.",
-      },
-      {
-        "type": "bool",
-        "param": "WeatherAutoDetect",
-        "label": "Detect Weather Automatically",
-        "desc": "Ask Open-Meteo for the conditions where the car is. Nothing is requested unless Weather Adaptation is on.",
-        "visible_if": {"param": "WeatherOffsetsEnabled", "eq": "1"},
-      },
-      {
-        "type": "int",
-        "param": "WeatherIncreaseFollowing",
-        "label": "Extra Follow Time",
-        "desc": "Seconds added to the follow time in bad weather.",
-        "min": 0, "max": 300, "step": 10, "label_format": "seconds_1",
-        "visible_if": {"param": "WeatherOffsetsEnabled", "eq": "1"},
-      },
-      {
-        "type": "int",
-        "param": "WeatherIncreaseStoppedDistance",
-        "label": "Extra Stopped Gap",
-        "desc": "Metres added to the distance held behind a stopped lead in bad weather.",
-        "min": 0, "max": 2000, "step": 25, "label_format": "meters_1",
-        "visible_if": {"param": "WeatherOffsetsEnabled", "eq": "1"},
-      },
-      {
-        "type": "int",
-        "param": "WeatherReduceAcceleration",
-        "label": "Acceleration Reduction",
-        "desc": "Percent taken off the acceleration ceiling in bad weather.",
-        "min": 0, "max": 100, "step": 5, "label_format": "percent",
-        "visible_if": {"param": "WeatherOffsetsEnabled", "eq": "1"},
-      },
-      {
-        "type": "int",
-        "param": "WeatherReduceLateralAcceleration",
-        "label": "Lateral Acceleration Reduction",
-        "desc": "Percent taken off the lateral acceleration ceiling in bad weather, so curves are taken slower.",
-        "min": 0, "max": 100, "step": 5, "label_format": "percent",
-        "visible_if": {"param": "WeatherOffsetsEnabled", "eq": "1"},
-      },
-      {
-        "type": "readonly",
-        "param": "WeatherState",
-        "label": "Detected Weather",
-        "desc": "The condition currently applied: clear, rain, rain_storm, snow or low_visibility.",
-        "visible_if": {"param": "WeatherOffsetsEnabled", "eq": "1"},
-      },
-      {
-        "type": "separator"
-      },
-      
-      
-      
-      
-      
-      
-      
-      
-      ],
+      {"type": "section", "label": "Cruise Buttons & Speed"},
+      {"type": "option", "param": "CruiseSpeedUnit", "label": "Cruise Speed Unit", "min": 1, "max": 20, "step": 1},
+      {"type": "option", "param": "CruiseSpeedUnitBasic", "label": "Cruise Speed Unit (Basic)", "min": 1, "max": 20, "step": 1},
+      {"type": "option", "param": "CruiseSpeed1", "label": "Cruise Speed 1", "min": 0, "max": 200, "step": 1},
+      {"type": "option", "param": "CruiseSpeed2", "label": "Cruise Speed 2", "min": 0, "max": 200, "step": 1},
+      {"type": "option", "param": "CruiseSpeed3", "label": "Cruise Speed 3", "min": 0, "max": 200, "step": 1},
+      {"type": "option", "param": "CruiseSpeed4", "label": "Cruise Speed 4", "min": 0, "max": 200, "step": 1},
+      {"type": "option", "param": "CruiseSpeed5", "label": "Cruise Speed 5", "min": 0, "max": 200, "step": 1},
+      {"type": "option", "param": "CruiseButtonMode", "label": "Cruise Button Mode", "min": 0, "max": 3, "step": 1},
+      {"type": "option", "param": "CruiseButtonLongDelay", "label": "Cruise Button Long Delay", "min": 10, "max": 100, "step": 1},
+      {"type": "option", "param": "CancelButtonMode", "label": "Cancel Button Mode", "min": 0, "max": 3, "step": 1},
+      {"type": "option", "param": "LfaButtonMode", "label": "LFA Button Mode", "min": 0, "max": 2, "step": 1},
+      {"type": "option", "param": "CruiseOnDist", "label": "Cruise On Distance", "min": 0, "max": 200, "step": 1},
+      {"type": "option", "param": "ApplyModelSpeed", "label": "Apply Model Speed", "min": 0, "max": 100, "step": 1},
+      {"type": "option", "param": "AutoEngage", "label": "Auto Engage", "min": 0, "max": 2, "step": 1},
+      {"type": "section", "label": "Following Distance"},
+      {"type": "option", "param": "CruiseGapLevels", "label": "Cruise Gap Levels", "min": 2, "max": 4, "step": 1},
+      {"type": "option", "param": "TFollowGap1", "label": "Follow Time Gap 1", "min": 50, "max": 300, "step": 5, "label_format": "seconds_2"},
+      {"type": "option", "param": "TFollowGap2", "label": "Follow Time Gap 2", "min": 50, "max": 300, "step": 5, "label_format": "seconds_2"},
+      {"type": "option", "param": "TFollowGap3", "label": "Follow Time Gap 3", "min": 50, "max": 300, "step": 5, "label_format": "seconds_2"},
+      {"type": "option", "param": "TFollowGap4", "label": "Follow Time Gap 4", "min": 50, "max": 300, "step": 5, "label_format": "seconds_2"},
+      {"type": "option", "param": "DynamicTFollowLC", "label": "Dynamic Follow Time on Lane Change", "min": 0, "max": 200, "step": 5, "label_format": "seconds_2"},
+      {"type": "section", "label": "Longitudinal Gains"},
+      {"type": "option", "param": "LeadAccelResponse", "label": "Lead Acceleration Response", "min": -100, "max": 100, "step": 5, "desc": "How aggressively the car reacts to lead car acceleration changes."},
+      {"type": "option", "param": "TFollowDecelBoost", "label": "Follow Deceleration Boost", "min": 0, "max": 200, "step": 5},
+      {"type": "section", "label": "Weather Adaptation"},
+      {"type": "bool", "param": "WeatherOffsetsEnabled", "label": "Weather Adaptation", "desc": "Lengthen the follow time, widen the stopped gap and lower the acceleration and lateral limits in bad weather. The weather is detected from the car's position; these offsets are what gets applied."},
+      {"type": "bool", "param": "WeatherAutoDetect", "label": "Detect Weather Automatically", "desc": "Ask Open-Meteo for the conditions where the car is, instead of entering them by hand. Uses the mobile data connection while driving."},
+      {"type": "option", "param": "WeatherIncreaseFollowing", "label": "Extra Follow Time", "min": 0, "max": 300, "step": 10, "desc": "Seconds added to the follow time in bad weather.", "label_format": "seconds_1"},
+      {"type": "option", "param": "WeatherIncreaseStoppedDistance", "label": "Extra Stopped Gap", "min": 0, "max": 2000, "step": 25, "desc": "Metres added to the distance held behind a stopped lead in bad weather.", "label_format": "meters_1"},
+      {"type": "option", "param": "WeatherReduceAcceleration", "label": "Acceleration Reduction", "min": 0, "max": 100, "step": 5, "desc": "Percent taken off the acceleration ceiling in bad weather.", "label_format": "percent"},
+      {"type": "option", "param": "WeatherReduceLateralAcceleration", "label": "Lateral Acceleration Reduction", "min": 0, "max": 100, "step": 5, "desc": "Percent taken off the lateral acceleration ceiling in bad weather, so curves are taken slower.", "label_format": "percent"},
+    ],
   },
-
   "navigation__carrot_tuning__navi": {
     "id": "navigation__carrot_tuning__navi",
     "title": "Navigation",
     "parent": "carrot",
     "widgets": [
-      {
-        "type": "section",
-        "label": "Navigation Speed Control"
-      },
-      {
-        "type": "int",
-        "param": "AutoNaviSpeedCtrlMode",
-        "label": "Navigation Speed Ctrl Mode",
-        "desc": "Adjust the Auto Navi Speed Ctrl Mode setting.",
-        "min": 0,
-        "max": 3,
-        "step": 1,
-      },
-      {
-        "type": "int",
-        "param": "AutoNaviSpeedDecelRate",
-        "label": "Navigation Speed Decel Rate",
-        "desc": "Adjust the Auto Navi Speed Decel Rate setting.",
-        "min": 0,
-        "max": 500,
-        "step": 10,
-      },
-      {
-        "type": "int",
-        "param": "AutoNaviSpeedSafetyFactor",
-        "label": "Navigation Speed Safety Factor",
-        "desc": "Adjust the Auto Navi Speed Safety Factor setting.",
-        "min": 50,
-        "max": 150,
-        "step": 5,
-      },
-      {
-        "type": "int",
-        "param": "AutoNaviSpeedCtrlEnd",
-        "label": "Navigation Speed Ctrl End Distance",
-        "desc": "Adjust the Auto Navi Speed Ctrl End setting.",
-        "min": 0,
-        "max": 30,
-        "step": 1,
-      },
-      {
-        "type": "separator"
-      },
-      {
-        "type": "section",
-        "label": "Stop / Speed Camera"
-      },
-      
-      {
-        "type": "bool",
-        "param": "CarrotLongitudinalSourceEnabled",
-        "label": "Traffic Light Stop & Go",
-        "desc": "Master switch for the vision traffic-light chain: brake for red lights and start on green, no phone connection required. Off disables automatic traffic-light stops. Phone-app longitudinal tuning (follow time, comfort braking, stop point) also flows through this switch.",
-        "default": True
-      },
-      {
-        "type": "bool",
-        "param": "SameSpiCamFilter",
-        "label": "Same Direction Speed Cam Filter",
-        "desc": "Adjust the Same Spi Cam Filter setting.",
-        "default": True
-      },
-      {
-        "type": "int",
-        "param": "TrafficStopDistanceAdjust",
-        "label": "Traffic Stop Distance Adjust",
-        "desc": "Adjust the Traffic Stop Distance Adjust setting.",
-        "min": -500,
-        "max": 500,
-        "step": 10,
-      },
-      {
-        "type": "int",
-        "param": "TrafficLightDetectMode",
-        "label": "Traffic Light Detect Mode",
-        "desc": "Adjust the Traffic Light Detect Mode setting.",
-        "min": 0,
-        "max": 2,
-        "step": 1,
-      },
-      {
-        "type": "separator"
-      },
-      {
-        "type": "section",
-        "label": "Road Speed Limits"
-      },      {"type": "int", "param": "SpeedFromPCM", "label": "Speed Source PCM",
-       "desc": "BYD only: with 1 the car reports its own ACC set speed over CAN.",
-      "min": 0, "max": 2, "step": 1},
-      {
-        "type": "int",
-        "param": "AutoRoadSpeedLimitOffset",
-        "label": "Road Speed Limit Offset",
-        "desc": "Adjust the Auto Road Speed Limit Offset setting.",
-        "min": -20,
-        "max": 20,
-        "step": 1,
-      },
-      {
-        "type": "int",
-        "param": "RoadType",
-        "label": "Road Type",
-        "desc": "Adjust the Road Type setting.",
-        "min": 0,
-        "max": 2,
-        "step": 1,
-      },
-      {
-        "type": "separator"
-      },
-      {
-        "type": "section",
-        "label": "Vehicle CAN Speed Arbitration"
-      },      {"type": "int", "param": "VehicleSpeedCameraDistanceTime", "label": "Speed Camera Alert Time",
-       "desc": "Synthesises a camera distance when the car sends only an enforcement speed. 0.1 s units; 60 = 6.0 s.",
-      "min": 10, "max": 200, "step": 1},
-      {
-        "type": "multiple_button",
-        "param": "VehicleNaviCanControl",
-        "label": "Vehicle Navi CAN Control",
-        "desc": "Adjust the Vehicle Navi Can Control setting.",
-        "buttons": ["Off", "Camera/Bump Always", "Camera Always/Bump Route", "Camera/Bump Route"],
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        }
-      },
-      {
-        "type": "bool",
-        "param": "VehicleNaviSchoolZoneControl",
-        "label": "School Zone CAN Control",
-        "desc": "Adjust the Vehicle Navi School Zone Control setting.",
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        },
-        "default": False
-      },
-      {
-        "type": "multiple_button",
-        "param": "VehicleSpeedCameraControlMode",
-        "label": "Speed Camera Control Mode",
-        "desc": "Adjust the Vehicle Speed Camera Control Mode setting.",
-        "buttons": ["Off", "Always Apply", "Gas Floor", "Gas Pause"],
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        }
-      },
-      {
-        "type": "bool",
-        "param": "VehicleNaviSectionAvgControl",
-        "label": "Section Avg Control",
-        "desc": "Inside a point-to-point average speed section, allow up to the cruise set speed while the running average stays under the limit. Time banked in congestion is spent over the next kilometre.",
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        },
-        "default": False
-      },
-      {
-        "type": "option",
-        "param": "VehicleNaviSectionAvgMargin",
-        "label": "Section Avg Margin",
-        "min": 0, "max": 10, "step": 1,
-        "desc": "Km/h subtracted from the section limit as the target average. Higher = more headroom before the section cap lifts.",
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        }
-      },
-      {
-        "type": "separator"
-      },
-      {
-        "type": "section",
-        "label": "Speed Bumps"
-      },
-      {
-        "type": "int",
-        "param": "AutoNaviRearCameraHoldDistance",
-        "label": "Rear Speed Camera Hold",
-        "desc": "How far past a rear speed camera the limit is held, in centimetres. The phone app drops the limit at the camera, so this prevents speeding back up while still passing it. 100 = 1.00 m.",
-        "min": 0,
-        "max": 300,
-        "step": 10,
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        }
-      },
-      {
-        "type": "int",
-        "param": "AutoNaviSpeedBumpEndDistance",
-        "label": "Speed Bump End Distance",
-        "desc": "Adjust the Auto Navi Speed Bump End Distance setting.",
-        "min": 0,
-        "max": 500,
-        "step": 10,
-        "visible_if": {
-          "param": "CarrotEnabled",
-          "eq": "1"
-        }
-      },
-      {
-        "type": "int",
-        "param": "AutoNaviCountDownMode",
-        "label": "Countdown Mode",
-        "desc": "Adjust the Auto Navi Count Down Mode setting.",
-        "min": 0,
-        "max": 2,
-        "step": 1,
-      },
-      {
-        "type": "int",
-        "param": "AutoNaviSpeedBumpSpeed",
-        "label": "Speed Bump Target Speed",
-        "desc": "Adjust the Auto Navi Speed Bump Speed setting.",
-        "min": 0,
-        "max": 100,
-        "step": 1,
-      },
-      {
-        "type": "int",
-        "param": "AutoNaviSpeedBumpTime",
-        "label": "Speed Bump Hold Time",
-        "desc": "Adjust the Auto Navi Speed Bump Time setting.",
-        "min": 0,
-        "max": 20,
-        "step": 1,
-      }],
+      {"type": "section", "label": "Navigation Speed Control"},
+      {"type": "option", "param": "AutoNaviSpeedCtrlMode", "label": "Navigation Speed Ctrl Mode", "min": 0, "max": 3, "step": 1, "desc": "0=Off, 1=Limit to nav speed, 2=Limit with early decel."},
+      {"type": "option", "param": "AutoNaviSpeedDecelRate", "label": "Navigation Speed Decel Rate", "min": 0, "max": 500, "step": 10},
+      {"type": "option", "param": "AutoNaviSpeedSafetyFactor", "label": "Navigation Speed Safety Factor", "min": 50, "max": 150, "step": 5, "desc": "Percent of nav speed to use as target (100 = exact limit)."},
+      {"type": "option", "param": "AutoNaviSpeedCtrlEnd", "label": "Navigation Speed Ctrl End Distance", "min": 0, "max": 30, "step": 1, "desc": "Distance after the speed limit point to resume normal cruise."},
+      {"type": "section", "label": "Stop / Speed Camera"},
+      {"type": "bool", "param": "CarrotLongitudinalSourceEnabled", "label": "Traffic Light Stop & Go", "desc": "Master switch for the vision traffic-light chain: brake for red lights and start on green, no phone connection required. Off disables automatic traffic-light stops. Phone-app longitudinal tuning (follow time, comfort braking, stop point) also flows through this switch."},
+      {"type": "bool", "param": "SameSpiCamFilter", "label": "Same Direction Speed Cam Filter"},
+      {"type": "option", "param": "TrafficStopDistanceAdjust", "label": "Traffic Stop Distance Adjust", "min": -500, "max": 500, "step": 10, "desc": "Fine-tune stop distance for traffic lights (cm)."},
+      {"type": "option", "param": "TrafficLightDetectMode", "label": "Traffic Light Detect Mode", "min": 0, "max": 2, "step": 1},
+      {"type": "section", "label": "Road Speed Limits"},
+      {"type": "option", "param": "SpeedFromPCM", "label": "Speed Source PCM", "min": 0, "max": 2, "step": 1, "desc": "1 = take the ACC set speed from the car (PCM). Required on Toyota: its PCM consumes the +/- buttons itself, so openpilot would otherwise keep its own set speed while the cluster moves."},
+      {"type": "option", "param": "AutoRoadSpeedLimitOffset", "label": "Road Speed Limit Offset", "min": -20, "max": 20, "step": 1},
+      {"type": "option", "param": "RoadType", "label": "Road Type", "min": 0, "max": 2, "step": 1},
+      {"type": "section", "label": "Vehicle CAN Speed Arbitration"},
+      {"type": "option", "param": "VehicleSpeedCameraDistanceTime", "label": "Speed Camera Alert Time", "min": 10, "max": 200, "step": 1, "desc": "Synthesises a camera distance when the car sends only an enforcement speed. 0.1 s units; 60 = 6.0 s."},
+      {"type": "option", "param": "VehicleNaviCanControl", "label": "Vehicle Navi CAN Control", "min": 0, "max": 3, "step": 1, "desc": "Send navigation-based speed limits to the car over CAN."},
+      {"type": "bool", "param": "VehicleNaviSchoolZoneControl", "label": "School Zone CAN Control"},
+      {"type": "option", "param": "VehicleSpeedCameraControlMode", "label": "Speed Camera Control Mode", "min": 0, "max": 3, "step": 1},
+      {"type": "section", "label": "Section Average Speed"},
+      {"type": "bool", "param": "VehicleNaviSectionAvgControl", "label": "Section Avg Control", "desc": "Inside a point-to-point average speed section, allow up to the cruise set speed while the running average stays under the limit. Time banked in congestion is spent over the next kilometre."},
+      {"type": "option", "param": "VehicleNaviSectionAvgMargin", "label": "Section Avg Margin", "min": 0, "max": 10, "step": 1, "desc": "Km/h subtracted from the section limit as the target average. Higher = more headroom before the section cap lifts."},
+      {"type": "section", "label": "Speed Bumps"},
+      {"type": "option", "param": "AutoNaviSpeedBumpEndDistance", "label": "Speed Bump End Distance", "min": 0, "max": 500, "step": 10},
+      {"type": "option", "param": "AutoNaviCountDownMode", "label": "Countdown Mode", "min": 0, "max": 2, "step": 1},
+      {"type": "option", "param": "AutoNaviSpeedBumpSpeed", "label": "Speed Bump Target Speed", "min": 0, "max": 100, "step": 1},
+      {"type": "option", "param": "AutoNaviSpeedBumpTime", "label": "Speed Bump Hold Time", "min": 0, "max": 20, "step": 1},
+      {"type": "section", "label": "Rear Camera"},
+      {"type": "option", "param": "AutoNaviRearCameraHoldDistance", "label": "Rear Camera Hold Distance", "min": 0, "max": 300, "step": 10, "desc": "Distance over which navigation speed control stays paused while the rear camera (reverse gear) is active, in centimetres."},
+    ],
   },
-
   "navigation__carrot_tuning__speed": {
     "id": "navigation__carrot_tuning__speed",
     "title": "Turns & Curves",
     "parent": "carrot",
     "widgets": [
-      {
-        "type": "section",
-        "label": "ATC Turn Control"
-      },
-      {
-        "type": "int",
-        "param": "AutoTurnControl",
-        "label": "Auto Turn Control",
-        "desc": "Adjust the Auto Turn Control setting.",
-        "min": 0,
-        "max": 3,
-        "step": 1,
-      },
-      {
-        "type": "int",
-        "param": "AutoTurnControlSpeedTurn",
-        "label": "Auto Turn Speed Threshold",
-        "desc": "Adjust the Auto Turn Control Speed Turn setting.",
-        "min": 0,
-        "max": 200,
-        "step": 5,
-      },
-      {
-        "type": "int",
-        "param": "AutoTurnControlTurnEnd",
-        "label": "Auto Turn End Distance",
-        "desc": "Adjust the Auto Turn Control Turn End setting.",
-        "min": 0,
-        "max": 500,
-        "step": 10,
-      },
-      {
-        "type": "bool",
-        "param": "AutoTurnMapChange",
-        "label": "Auto Turn on Navi Lane Change",
-        "desc": "Adjust the Auto Turn Map Change setting.",
-      },
-      {
-        "type": "int",
-        "param": "AutoTurnDistOffset",
-        "label": "Auto Turn Distance Offset",
-        "desc": "Adjust the Auto Turn Dist Offset setting.",
-        "min": -200,
-        "max": 200,
-        "step": 10,
-      },
-      {
-        "type": "separator"
-      },
-      {
-        "type": "section",
-        "label": "Fork Control"
-      },
-      {
-        "type": "int",
-        "param": "AutoForkDistOffset",
-        "label": "Fork Merge Distance Offset",
-        "desc": "Adjust the Auto Fork Dist Offset setting.",
-        "min": -200,
-        "max": 200,
-        "step": 10,
-      },
-      {
-        "type": "int",
-        "param": "AutoForkDistOffsetH",
-        "label": "Fork Merge Distance Offset (Highway)",
-        "desc": "Adjust the Auto Fork Dist Offset H setting.",
-        "min": -200,
-        "max": 200,
-        "step": 10,
-      },
-      {
-        "type": "int",
-        "param": "AutoDoForkBlinkerDist",
-        "label": "Fork Blinker Trigger Distance",
-        "desc": "Adjust the Auto Do Fork Blinker Dist setting.",
-        "min": 0,
-        "max": 500,
-        "step": 10,
-      },
-      {
-        "type": "int",
-        "param": "AutoDoForkBlinkerDistH",
-        "label": "Fork Blinker Trigger Distance (Highway)",
-        "desc": "Adjust the Auto Do Fork Blinker Dist H setting.",
-        "min": 0,
-        "max": 500,
-        "step": 10,
-      },
-      {
-        "type": "int",
-        "param": "AutoDoForkNavDist",
-        "label": "Fork Navi Trigger Distance",
-        "desc": "Adjust the Auto Do Fork Nav Dist setting.",
-        "min": 0,
-        "max": 500,
-        "step": 10,
-      },
-      {
-        "type": "int",
-        "param": "AutoDoForkNavDistH",
-        "label": "Fork Navi Trigger Distance (Highway)",
-        "desc": "Adjust the Auto Do Fork Nav Dist H setting.",
-        "min": 0,
-        "max": 500,
-        "step": 10,
-      },
-      {
-        "type": "int",
-        "param": "AutoDoForkDecalDist",
-        "label": "Fork Decel Trigger Distance",
-        "desc": "Adjust the Auto Do Fork Decal Dist setting.",
-        "min": 0,
-        "max": 500,
-        "step": 10,
-      },
-      {
-        "type": "int",
-        "param": "AutoDoForkDecalDistH",
-        "label": "Fork Decel Trigger Distance (Highway)",
-        "desc": "Adjust the Auto Do Fork Decal Dist H setting.",
-        "min": 0,
-        "max": 500,
-        "step": 10,
-      },
-      {
-        "type": "int",
-        "param": "AutoForkDecalRate",
-        "label": "Fork Decel Rate",
-        "desc": "Adjust the Auto Fork Decal Rate setting.",
-        "min": 0,
-        "max": 300,
-        "step": 10,
-      },
-      {
-        "type": "int",
-        "param": "AutoForkDecalRateH",
-        "label": "Fork Decel Rate (Highway)",
-        "desc": "Adjust the Auto Fork Decal Rate H setting.",
-        "min": 0,
-        "max": 300,
-        "step": 10,
-      },
-      {
-        "type": "int",
-        "param": "AutoForkSpeedMin",
-        "label": "Fork Minimum Speed",
-        "desc": "Adjust the Auto Fork Speed Min setting.",
-        "min": 0,
-        "max": 200,
-        "step": 5,
-      },
-      {
-        "type": "int",
-        "param": "AutoForkSpeedMinH",
-        "label": "Fork Minimum Speed (Highway)",
-        "desc": "Adjust the Auto Fork Speed Min H setting.",
-        "min": 0,
-        "max": 200,
-        "step": 5,
-      },
-      {
-        "type": "int",
-        "param": "AutoKeepForkSpeed",
-        "label": "Fork Keep Speed",
-        "desc": "Adjust the Auto Keep Fork Speed setting.",
-        "min": 0,
-        "max": 200,
-        "step": 5,
-      },
-      {
-        "type": "int",
-        "param": "AutoKeepForkSpeedH",
-        "label": "Fork Keep Speed (Highway)",
-        "desc": "Adjust the Auto Keep Fork Speed H setting.",
-        "min": 0,
-        "max": 200,
-        "step": 5,
-      },
-      {
-        "type": "separator"
-      },
-      {
-        "type": "section",
-        "label": "Turn Speed"
-      },
-      {
-        "type": "int",
-        "param": "MapTurnSpeedFactor",
-        "label": "Map Turn Speed Factor",
-        "desc": "Adjust the Map Turn Speed Factor setting.",
-        "min": 50,
-        "max": 150,
-        "step": 5,
-      },
-      {
-        "type": "int",
-        "param": "TurnSpeedControlMode",
-        "label": "Turn Speed Control Mode",
-        "desc": "Adjust the Turn Speed Control Mode setting.",
-        "min": 0,
-        "max": 3,
-        "step": 1,
-      },
-      {
-        "type": "separator"
-      },
-      {
-        "type": "section",
-        "label": "Curve Speed"
-      },
-      {
-        "type": "int",
-        "param": "AutoCurveSpeedFactor",
-        "label": "Curve Speed Factor",
-        "desc": "How much lateral acceleration to allow below 80 km/h, in percent. Higher takes curves faster. 100 is neutral. Used by Smart Cruise Control (Vision).",
-        "min": 50,
-        "max": 200,
-        "step": 5,
-      },
-      {
-        "type": "int",
-        "param": "AutoCurveSpeedFactorH",
-        "label": "Curve Speed Factor (Highway)",
-        "desc": "How much lateral acceleration to allow at or above 80 km/h, in percent. Higher takes curves faster. 100 is neutral. Used by Smart Cruise Control (Vision).",
-        "min": 50,
-        "max": 200,
-        "step": 5,
-      },
-      {
-        "type": "int",
-        "param": "AutoCurveSpeedAggressivenessH",
-        "label": "Highway Curve Aggressiveness",
-        "desc": "How early to react to curves on the highway. Lower reacts to gentler curves. Used by Smart Cruise Control (Vision).",
-        "min": 0,
-        "max": 200,
-        "step": 5,
-      },
-      {
-        "type": "int",
-        "param": "AutoCurveSpeedAggressiveness",
-        "label": "Normal Road Curve Aggressiveness",
-        "desc": "How early to react to curves on normal roads. Lower reacts to gentler curves. Used by Smart Cruise Control (Vision).",
-        "min": 0,
-        "max": 200,
-        "step": 5
-      },
-      {
-        "type": "int",
-        "param": "AutoCurveSpeedLowerLimit",
-        "label": "Curve Speed Lower Limit",
-        "desc": "Adjust the Auto Curve Speed Lower Limit setting.",
-        "min": 0,
-        "max": 100,
-        "step": 5,
-      },
-      {
-        "type": "separator"
-      },
-      {
-        "type": "section",
-        "label": "Road Limit Raising"
-      },
-      {
-        "type": "bool",
-        "param": "AutoUpRoadLimit",
-        "label": "Auto Up Road Limit",
-        "desc": "Adjust the Auto Up Road Limit setting.",
-        "default": False
-      },
-      {
-        "type": "int",
-        "param": "AutoUpRoadLimit40KMH",
-        "label": "Auto Up 40 km/h Road Limit",
-        "desc": "Adjust the Auto Up Road Limit40 K M H setting.",
-        "min": 0,
-        "max": 60,
-        "step": 5
-      },
-      {
-        "type": "bool",
-        "param": "AutoUpHighwayRoadLimit",
-        "label": "Auto Up Highway Limit",
-        "desc": "Adjust the Auto Up Highway Road Limit setting.",
-        "default": False
-      },
-      {
-        "type": "int",
-        "param": "AutoUpHighwayRoadLimit40KMH",
-        "label": "Auto Up 40 km/h Highway Limit",
-        "desc": "Adjust the Auto Up Highway Road Limit40 K M H setting.",
-        "min": 0,
-        "max": 60,
-        "step": 5
-      },{
-        "type": "int",
-        "param": "UseLaneLineCurveSpeed",
-        "label": "Lane Line Curve Gate (km/h)",
-        "desc": "Lane-line centring is skipped in bends slower than this curve speed; 0 never skips it.",
-        "min": 0,
-        "max": 100,
-        "step": 5
-      }],
+      {"type": "section", "label": "ATC Turn Control"},
+      {"type": "option", "param": "AutoTurnControl", "label": "Auto Turn Control", "min": 0, "max": 3, "step": 1, "desc": "0=Off, 1=Steering only, 2=Speed + steering (default), 3=Speed only."},
+      {"type": "option", "param": "AutoTurnControlSpeedTurn", "label": "Auto Turn Speed Threshold", "min": 0, "max": 200, "step": 5, "desc": "Speed below which auto turn activates."},
+      {"type": "option", "param": "AutoTurnControlTurnEnd", "label": "Auto Turn End Distance", "min": 0, "max": 500, "step": 10, "desc": "Distance before the turn to end control."},
+      {"type": "bool", "param": "AutoTurnMapChange", "label": "Auto Turn on Navi Lane Change"},
+      {"type": "option", "param": "AutoTurnDistOffset", "label": "Auto Turn Distance Offset", "min": -200, "max": 200, "step": 10, "desc": "Shift the auto turn trigger point earlier or later."},
+      {"type": "section", "label": "Fork Control"},
+      {"type": "option", "param": "AutoForkDistOffset", "label": "Fork Merge Distance Offset", "min": -200, "max": 200, "step": 10},
+      {"type": "option", "param": "AutoForkDistOffsetH", "label": "Fork Merge Distance Offset (Highway)", "min": -200, "max": 200, "step": 10},
+      {"type": "option", "param": "AutoDoForkBlinkerDist", "label": "Fork Blinker Trigger Distance", "min": 0, "max": 500, "step": 10},
+      {"type": "option", "param": "AutoDoForkBlinkerDistH", "label": "Fork Blinker Trigger Distance (Highway)", "min": 0, "max": 500, "step": 10},
+      {"type": "option", "param": "AutoDoForkNavDist", "label": "Fork Navi Trigger Distance", "min": 0, "max": 500, "step": 10},
+      {"type": "option", "param": "AutoDoForkNavDistH", "label": "Fork Navi Trigger Distance (Highway)", "min": 0, "max": 500, "step": 10},
+      {"type": "option", "param": "AutoDoForkDecalDist", "label": "Fork Decel Trigger Distance", "min": 0, "max": 500, "step": 10},
+      {"type": "option", "param": "AutoDoForkDecalDistH", "label": "Fork Decel Trigger Distance (Highway)", "min": 0, "max": 500, "step": 10},
+      {"type": "option", "param": "AutoForkDecalRate", "label": "Fork Decel Rate", "min": 0, "max": 300, "step": 10},
+      {"type": "option", "param": "AutoForkDecalRateH", "label": "Fork Decel Rate (Highway)", "min": 0, "max": 300, "step": 10},
+      {"type": "option", "param": "AutoForkSpeedMin", "label": "Fork Minimum Speed", "min": 0, "max": 200, "step": 5},
+      {"type": "option", "param": "AutoForkSpeedMinH", "label": "Fork Minimum Speed (Highway)", "min": 0, "max": 200, "step": 5},
+      {"type": "option", "param": "AutoKeepForkSpeed", "label": "Fork Keep Speed", "min": 0, "max": 200, "step": 5},
+      {"type": "option", "param": "AutoKeepForkSpeedH", "label": "Fork Keep Speed (Highway)", "min": 0, "max": 200, "step": 5},
+      {"type": "section", "label": "Turn Speed"},
+      {"type": "option", "param": "MapTurnSpeedFactor", "label": "Map Turn Speed Factor", "min": 50, "max": 150, "step": 5, "desc": "Percent of the nav-recommended turn speed to use."},
+      {"type": "option", "param": "TurnSpeedControlMode", "label": "Turn Speed Control Mode", "min": 0, "max": 3, "step": 1},
+      {"type": "section", "label": "Curve Speed"},
+      {"type": "option", "param": "AutoCurveSpeedFactor", "label": "Curve Speed Factor", "min": 50, "max": 200, "step": 5, "desc": "How much lateral acceleration to allow below 80 km/h, in percent. Higher slows more for curves. 100 is neutral."},
+      {"type": "option", "param": "AutoCurveSpeedAggressiveness", "label": "Normal Road Curve Aggressiveness", "min": 0, "max": 200, "step": 5, "desc": "How early to react to curves on normal roads. Lower reacts to gentler curves. Only applies while Smart Cruise Control (Vision) is on."},
+      {"type": "option", "param": "AutoCurveSpeedFactorH", "label": "Curve Speed Factor (Highway)", "min": 50, "max": 200, "step": 5, "desc": "How much lateral acceleration to allow at or above 80 km/h, in percent. Higher slows more for curves. 100 is neutral."},
+      {"type": "option", "param": "AutoCurveSpeedAggressivenessH", "label": "Highway Curve Aggressiveness", "min": 0, "max": 200, "step": 5, "desc": "How early to react to curves on the highway. Lower reacts to gentler curves. Only applies while Smart Cruise Control (Vision) is on."},
+      {"type": "option", "param": "AutoCurveSpeedLowerLimit", "label": "Curve Speed Lower Limit", "min": 0, "max": 100, "step": 5},
+      {"type": "option", "param": "UseLaneLineCurveSpeed", "label": "Lane Line Curve Speed Gate", "min": 0, "max": 100, "step": 5, "desc": "Below this curve speed (km/h), the lane-line curvature correction is suppressed so tight bends rely on the map/vision curve speed alone. 0 disables the gate."},
+      {"type": "section", "label": "Road Limit Raising"},
+      {"type": "bool", "param": "AutoUpRoadLimit", "label": "Auto Up Road Limit"},
+      {"type": "option", "param": "AutoUpRoadLimit40KMH", "label": "Auto Up 40 km/h Road Limit", "min": 0, "max": 60, "step": 5},
+      {"type": "bool", "param": "AutoUpHighwayRoadLimit", "label": "Auto Up Highway Limit"},
+      {"type": "option", "param": "AutoUpHighwayRoadLimit40KMH", "label": "Auto Up 40 km/h Highway Limit", "min": 0, "max": 60, "step": 5},
+    ],
   },
-
   "navigation__carrot_tuning__tuning": {
     "id": "navigation__carrot_tuning__tuning",
     "title": "Lateral Tuning",
     "parent": "carrot",
-    "widgets": [{
-        "type": "section",
-        "label": "Torque Control"
-      },
-      {
-        "type": "bool",
-        "param": "AlwaysLateral",
-        "label": "Always Lateral",
-        "desc": "Keep lateral control active (turn-hold context in selfdrive/car/card.py:502) instead of releasing it on a turn signal."
-      },
-      {
-        "type": "bool",
-        "param": "LateralTorqueCustom",
-        "label": "Custom Lateral Torque",
-        "desc": "Use the custom torque parameters instead of the stock values (selfdrive/controls/lib/latcontrol_torque.py:77)."
-      },
-      {
-        "type": "section",
-        "label": "FLM Torque Learning"
-      },{
-        "type": "bool",
-        "param": "FlmRuntimeOverridesEnabled",
-        "label": "FLM Runtime Overrides",
-        "desc": "Apply the friction curve / vehicle knobs learned by FLM analysis to the torque controller.",
-        "default": False
-      },{
-        "type": "action",
-        "action": "flm_analysis_request",
-        "label": "Run FLM Analysis",
-        "button": "RUN",
-        "desc": "Analyses recent driving routes while parked to auto-tune torque friction (requires offroad and lane centering off)."
-      },{
-        "type": "custom",
-        "custom": "flm_status",
-        "label": "Analysis Status"
-      },{
-        "type": "separator"
-      },{
-        "type": "section",
-        "label": "Blind Spot"
-      },{
-        "type": "bool",
-        "param": "DisableBlindSpot",
-        "label": "Disable Blind Spot",
-        "desc": "Adjust the Disable Blind Spot setting.",
-        "default": False
-      },{
-        "type": "int",
-        "param": "DynamicBlindRange",
-        "label": "Dynamic Blind Spot Range",
-        "desc": "Adjust the Dynamic Blind Range setting.",
-        "min": 0,
-        "max": 200,
-        "step": 5,
-      },{
-        "type": "int",
-        "param": "DynamicBlindDistance",
-        "label": "Dynamic Blind Spot Distance",
-        "desc": "Adjust the Dynamic Blind Distance setting.",
-        "min": 0,
-        "max": 200,
-        "step": 5,
-      },{
-        "type": "int",
-        "param": "SideBsdDelayTime",
-        "label": "Side Blind Spot Delay",
-        "desc": "Adjust the Side Bsd Delay Time setting.",
-        "min": 0,
-        "max": 50,
-        "step": 1,
-      },{
-        "type": "int",
-        "param": "SideRelDistTime",
-        "label": "Side Relative Distance Time",
-        "desc": "Adjust the Side Rel Dist Time setting.",
-        "min": 0,
-        "max": 50,
-        "step": 1,
-      },{
-        "type": "int",
-        "param": "SidevRelDistTime",
-        "label": "Side vRel Distance Time",
-        "desc": "Adjust the Sidev Rel Dist Time setting.",
-        "min": 0,
-        "max": 50,
-        "step": 1,
-      }],
-      # NOTE: SteerRatioRate deliberately not listed here — the control lives in the
-      # Steering panel (big UI steering.py:100-108), keeping one control per param.
+    "widgets": [
+      {"type": "section", "label": "FLM 转矩学习"},
+      {"type": "bool", "param": "FlmRuntimeOverridesEnabled", "label": "FLM 运行时覆盖", "desc": "将 FLM 分析得到的摩擦曲线/车辆旋钮应用到转矩控制器"},
+      {"type": "action", "action": "flm_analysis_request", "label": "运行 FLM 后台分析", "button": "RUN", "desc": "停车时分析最近的行驶路线，自动整定转矩摩擦特性（要求 offroad 且车道居中关闭）"},
+      {"type": "custom", "custom": "flm_status", "label": "分析状态"},
+      {"type": "separator"},
+      {"type": "section", "label": "Blind Spot"},
+      {"type": "bool", "param": "DisableBlindSpot", "label": "Disable Blind Spot"},
+      {"type": "option", "param": "DynamicBlindRange", "label": "Dynamic Blind Spot Range", "min": 0, "max": 200, "step": 5},
+      {"type": "option", "param": "DynamicBlindDistance", "label": "Dynamic Blind Spot Distance", "min": 0, "max": 200, "step": 5},
+      {"type": "option", "param": "SideBsdDelayTime", "label": "Side Blind Spot Delay", "min": 0, "max": 50, "step": 1},
+      {"type": "option", "param": "SideRelDistTime", "label": "Side Relative Distance Time", "min": 0, "max": 50, "step": 1},
+      {"type": "option", "param": "SidevRelDistTime", "label": "Side vRel Distance Time", "min": 0, "max": 50, "step": 1},
+    ],
   },
-
   "navigation__carrot_tuning__display": {
     "id": "navigation__carrot_tuning__display",
     "title": "Display & Sound",
     "parent": "carrot",
-    "widgets": [{
-        "type": "section",
-        "label": "Steering Suspend"
-      },{
-        "type": "int",
-        "param": "LatSuspendAngleDeg",
-        "label": "Lateral Suspend Angle",
-        "desc": "Steering angle at which lateral control pauses while you steer. 300 effectively disables it. CarrotPilot declares 0.1-degree units for this parameter, but its code - like this port - compares the raw value against the steering angle, so the number reads as degrees here.",
-        "min": 45,
-        "max": 300,
-        "step": 1,
-      },{
-        "type": "separator"
-      },{
-        "type": "section",
-        "label": "Cluster Map"
-      },{
-        "type": "int", "param": "ClusterNaviMapTheme", "label": "Cluster Navigation Map Theme",
-        "desc": "0 = Auto, 1 = Dark, 2 = Light.", "min": 0, "max": 2, "step": 1
-      },{
-        "type": "int", "param": "ClusterNaviMapType", "label": "Cluster Navigation Map Type",
-        "desc": "Map style used on the external cluster.", "min": 0, "max": 10, "step": 1
-      },{
-        "type": "int", "param": "ClusterNaviMapFps", "label": "Cluster Navigation Map FPS",
-        "desc": "Refresh rate of the external cluster map, in frames per second.", "min": 1, "max": 60, "step": 1
-      },{
-        "type": "bool", "param": "CarrotNaviHudMapProfile", "label": "Cluster Map Profile",
-        "desc": "Enable the cluster map HUD profile overlay.", "default": 0
-      },{
-        "type": "separator"
-      },{
-        "type": "section",
-        "label": "Cluster HUD (external display required)"
-      },{
-        "type": "bool", "param": "ClusterHud", "label": "Cluster HUD",
-        "desc": "Master switch for the external cluster HUD renderer.", "default": 0
-      },{
-        "type": "int", "param": "ClusterHudBrightness", "label": "Cluster HUD Brightness",
-        "desc": "External cluster brightness, 0-100 percent.", "min": 0, "max": 100, "step": 1
-      },{
-        "type": "int", "param": "ClusterHudCameraViewMode", "label": "Cluster HUD Camera View Mode",
-        "desc": "0 = Default, 1 = Ego Bottom, 2 = Road Camera, 3 = Wide Camera, 4 = Auto Camera.", "min": 0, "max": 4, "step": 1
-      },{
-        "type": "int", "param": "ClusterHudCoreMode", "label": "Cluster HUD Core Mode",
-        "desc": "Core rendering mode of the external cluster.", "min": 0, "max": 10, "step": 1
-      },{
-        "type": "bool", "param": "ClusterHudDebug", "label": "Cluster HUD Debug",
-        "desc": "Show debug overlays on the external cluster.", "default": 0
-      },{
-        "type": "int", "param": "ClusterHudEncoder", "label": "Cluster HUD Encoder",
-        "desc": "0 = Auto, 1 = JPEG, 2 = Hardware H.264, 3 = Software H.264.", "min": 0, "max": 3, "step": 1
-      },{
-        "type": "int", "param": "ClusterHudLiveFps", "label": "Cluster HUD Live FPS",
-        "desc": "Live render target FPS for the external cluster.", "min": 1, "max": 60, "step": 1
-      },{
-        "type": "bool", "param": "ClusterHudMirror", "label": "Cluster HUD Mirror",
-        "desc": "Mirror the external cluster display horizontally.", "default": 0
-      },{
-        "type": "int", "param": "ClusterHudOrientation", "label": "Cluster HUD Orientation",
-        "desc": "Display orientation of the external cluster.", "min": 0, "max": 3, "step": 1
-      },{
-        "type": "int", "param": "ClusterHudPanelLayout", "label": "Cluster HUD Panel Layout",
-        "desc": "0 = Driving Left, 1 = Driving Right.", "min": 0, "max": 1, "step": 1
-      },{
-        "type": "int", "param": "ClusterHudPriority", "label": "Cluster HUD Priority",
-        "desc": "Scheduling priority of the cluster process.", "min": 0, "max": 100, "step": 1
-      },{
-        "type": "bool", "param": "ClusterHudRadarDisplay", "label": "Cluster HUD Radar Display",
-        "desc": "Draw radar tracks on the external cluster.", "default": 0
-      },{
-        "type": "int", "param": "ClusterHudRadarInfo", "label": "Cluster HUD Radar Info",
-        "desc": "0 = None, 1 = Vehicle Speed, 2 = Speed + Distance, 3 = All Speeds, 4 = All Speeds + Distance.", "min": 0, "max": 4, "step": 1
-      },{
-        "type": "bool", "param": "ClusterHudRadarSourceColor", "label": "Cluster HUD Radar Source Color",
-        "desc": "Color radar tracks by their detection source.", "default": 0
-      },{
-        "type": "int", "param": "ClusterHudScreenMode", "label": "Cluster HUD Screen Mode",
-        "desc": "0 = Default, 1 = Debug, 2 = Debug System, 3 = Debug Graph, 4 = Debug Graph Right, 5 = Trip Report, 6 = Navi.", "min": 0, "max": 6, "step": 1
-      },{
-        "type": "int", "param": "ClusterHudTheme", "label": "Cluster HUD Theme",
-        "desc": "0 = Auto, 1 = Dark, 2 = Light.", "min": 0, "max": 2, "step": 1
-      }],
+    "widgets": [
+      {"type": "section", "label": "Steering Suspend"},
+      {"type": "option", "param": "LatSuspendAngleDeg", "label": "Lateral Suspend Angle", "min": 45, "max": 300, "step": 1, "desc": "Steering angle at which lateral control pauses while you steer. 300° effectively disables it. CarrotPilot stores 0.1-degree units for this parameter but its code, like this port, compares the raw value against the steering angle, so the number reads as degrees here.", "label_format": "degrees"},
+      {"type": "section", "label": "Cluster Map"},
+      {"type": "option", "param": "ClusterNaviMapTheme", "label": "Cluster Navigation Map Theme", "min": 0, "max": 2, "step": 1, "label_format": "label_map", "label_map": {"0": "Auto", "1": "Dark", "2": "Light"}},
+      {"type": "option", "param": "ClusterNaviMapType", "label": "Cluster Navigation Map Type", "min": 0, "max": 10, "step": 1},
+      {"type": "option", "param": "ClusterNaviMapFps", "label": "Cluster Navigation Map FPS", "min": 1, "max": 60, "step": 1, "desc": "Refresh rate of the external cluster map, in frames per second."},
+      {"type": "bool", "param": "CarrotNaviHudMapProfile", "label": "Cluster Map Profile", "desc": "Enable the cluster map HUD profile overlay."},
+      {"type": "section", "label": "Cluster HUD (external display required)"},
+      {"type": "bool", "param": "ClusterHud", "label": "Cluster HUD", "desc": "Master switch for the external cluster HUD renderer."},
+      {"type": "option", "param": "ClusterHudBrightness", "label": "Cluster HUD Brightness", "min": 0, "max": 100, "step": 1, "label_format": "percent_compact"},
+      {"type": "option", "param": "ClusterHudCameraViewMode", "label": "Cluster HUD Camera View Mode", "min": 0, "max": 4, "step": 1, "label_format": "label_map", "label_map": {"0": "Default", "1": "Ego Bottom", "2": "Road Camera", "3": "Wide Camera", "4": "Auto Camera"}},
+      {"type": "option", "param": "ClusterHudCoreMode", "label": "Cluster HUD Core Mode", "min": 0, "max": 10, "step": 1},
+      {"type": "bool", "param": "ClusterHudDebug", "label": "Cluster HUD Debug", "desc": "Show debug overlays on the external cluster."},
+      {"type": "option", "param": "ClusterHudEncoder", "label": "Cluster HUD Encoder", "min": 0, "max": 3, "step": 1, "label_format": "label_map", "label_map": {"0": "Auto", "1": "JPEG", "2": "Hardware H.264", "3": "Software H.264"}},
+      {"type": "option", "param": "ClusterHudLiveFps", "label": "Cluster HUD Live FPS", "min": 1, "max": 60, "step": 1},
+      {"type": "bool", "param": "ClusterHudMirror", "label": "Cluster HUD Mirror", "desc": "Mirror the external cluster display horizontally."},
+      {"type": "option", "param": "ClusterHudOrientation", "label": "Cluster HUD Orientation", "min": 0, "max": 3, "step": 1},
+      {"type": "option", "param": "ClusterHudPanelLayout", "label": "Cluster HUD Panel Layout", "min": 0, "max": 1, "step": 1, "label_format": "label_map", "label_map": {"0": "Driving Left", "1": "Driving Right"}},
+      {"type": "option", "param": "ClusterHudPriority", "label": "Cluster HUD Priority", "min": 0, "max": 100, "step": 1},
+      {"type": "bool", "param": "ClusterHudRadarDisplay", "label": "Cluster HUD Radar Display", "desc": "Draw radar tracks on the external cluster."},
+      {"type": "option", "param": "ClusterHudRadarInfo", "label": "Cluster HUD Radar Info", "min": 0, "max": 4, "step": 1, "label_format": "label_map", "label_map": {"0": "None", "1": "Vehicle Speed", "2": "Speed + Distance", "3": "All Speeds", "4": "All Speeds + Distance"}},
+      {"type": "bool", "param": "ClusterHudRadarSourceColor", "label": "Cluster HUD Radar Source Color", "desc": "Color radar tracks by their detection source."},
+      {"type": "option", "param": "ClusterHudScreenMode", "label": "Cluster HUD Screen Mode", "min": 0, "max": 6, "step": 1, "label_format": "label_map", "label_map": {"0": "Default", "1": "Debug", "2": "Debug System", "3": "Debug Graph", "4": "Debug Graph Right", "5": "Trip Report", "6": "Navi"}},
+      {"type": "option", "param": "ClusterHudTheme", "label": "Cluster HUD Theme", "min": 0, "max": 2, "step": 1, "label_format": "label_map", "label_map": {"0": "Auto", "1": "Dark", "2": "Light"}},
+    ],
   },
-
-
-
   "navigation__carrot_tuning__vehicle": {
     "id": "navigation__carrot_tuning__vehicle",
     "title": "Vehicle",
     "parent": "carrot",
-    "widgets": [{
-        "type": "section",
-        "label": "Radar / Tracks"
-      },    {"type": "bool", "param": "EnableRadarTracks", "label": "Enable Radar Tracks",
-    "desc": "BYD only: feed corner-radar tracks into the radar interface.", "default": 0},
-      {"type": "int", "param": "SoundVolumeAdjust", "label": "Alert Volume",
-       "desc": "Scale every alert sound, in percent. 100 keeps the current loudness.",
-       "min": 5, "max": 200, "step": 5},
-      {"type": "int", "param": "SoundVolumeAdjustEngage", "label": "Engage Chime Volume",
-       "desc": "Scale the engage / disengage / reverse chimes, in percent.",
-       "min": 5, "max": 200, "step": 5},{
-        "type": "int",
-        "param": "EnableSpeedTF",
-        "label": "Speed-dependent Follow Time",
-        "desc": "Shrink the follow distance as speed rises. 0 disables it, 1 scales linearly, and -1/-2/-3 select speed breakpoint profiles at 30/60/90, 40/80/120 and 50/100/150 km/h. The code reads all four modes; the control used to be a toggle, which could only write 0 or 1 and made the profiles unreachable.",
-        "min": -3,
-        "max": 1,
-        "step": 1
-      },{
-        "type": "separator"
-      },{
-        "type": "section",
-        "label": "Driving Mode"
-      },{
-        "type": "int",
-        "param": "MyDrivingMode",
-        "label": "My Driving Mode",
-        "desc": "Adjust the My Driving Mode setting.",
-        "min": 1,
-        "max": 4,
-        "step": 1,
-      },      {
-        "type": "int",
-        "param": "MyDrivingModeAuto",
-        "label": "My Driving Mode Auto",
-        "desc": "Adjust the My Driving Mode Auto setting.",
-        "min": 0,
-        "max": 2,
-        "step": 1
-      },{
-        "type": "separator"
-      },{
-        "type": "section",
-        "label": "Alerts"
-      },{
-        "type": "bool",
-        "param": "MuteSeatbelt",
-        "label": "Mute Seatbelt Alert",
-        "desc": "Suppress the seatbelt-not-latched engage block. The car still shows its own warning; use only where the belt is genuinely fastened.",
-        "default": False
-      },{
-        "type": "bool",
-        "param": "MuteDoor",
-        "label": "Mute Door Alert",
-        "desc": "Suppress the door-open engage block. The car still shows its own warning; use only if a sensor falsely reports an open door.",
-        "default": False
-      }],
+    "widgets": [
+      {"type": "section", "label": "Radar / Tracks"},
+      {"type": "bool", "param": "EnableRadarTracks", "label": "Enable Radar Tracks", "desc": "BYD only: feed corner-radar tracks into the radar interface."},
+      {"type": "option", "param": "SoundVolumeAdjust", "label": "Alert Volume", "min": 5, "max": 200, "step": 5, "desc": "Scale every alert sound, in percent. 100 keeps the current loudness."},
+      {"type": "option", "param": "SoundVolumeAdjustEngage", "label": "Engage Chime Volume", "min": 5, "max": 200, "step": 5, "desc": "Scale the engage / disengage / reverse chimes, in percent."},
+      {"type": "option", "param": "EnableSpeedTF", "label": "Speed-dependent Follow Time", "min": -3, "max": 1, "step": 1, "desc": "Shrink the follow distance as speed rises. Off disables it; the three profiles differ in how far up the speed range the gap keeps tightening.", "label_format": "label_map", "label_map": {"1": "Linear", "0": "Off", "-1": "30/60/90", "-2": "40/80/120", "-3": "50/100/150"}},
+      {"type": "section", "label": "Driving Mode"},
+      {"type": "option", "param": "MyDrivingMode", "label": "My Driving Mode", "min": 1, "max": 4, "step": 1},
+      {"type": "option", "param": "MyDrivingModeAuto", "label": "My Driving Mode Auto", "min": 0, "max": 2, "step": 1},
+      {"type": "section", "label": "Alerts"},
+      {"type": "bool", "param": "MuteSeatbelt", "label": "Mute Seatbelt Alert", "desc": "Suppress the seatbelt-not-latched engage block. The car still shows its own warning; use only where the belt is genuinely fastened."},
+      {"type": "bool", "param": "MuteDoor", "label": "Mute Door Alert", "desc": "Suppress the door-open engage block. The car still shows its own warning; use only if a sensor falsely reports an open door."},
+    ],
   },
-
   "navigation__carrot_tuning__developer": {
     "id": "navigation__carrot_tuning__developer",
     "title": "Developer",
     "parent": "carrot",
-    "widgets": [{
-        "type": "section",
-        "label": "Hardware / Tests"
-      },{
-        "type": "bool",
-        "param": "ShowDebugLog",
-        "label": "Show Debug Log",
-        "desc": "Adjust the Show Debug Log setting.",
-        "default": False
-      },{
-        "type": "separator"
-     },{
-        "type": "separator"
-     },{
-        "type": "section",
-        "label": "Navigation Control (advanced)"
-    },{
-        "type": "bool",
-        "param": "CarrotTrafficCongestionEnabled",
-        "label": "Traffic Congestion Slowdown",
-        "desc": "Fold the phone app traffic congestion report into map-based cruise control. Only ever lowers the target speed. Needs Smart Cruise Control - Map to be on as well.",
-        "default": False
-      },{
-        "type": "bool",
-        "param": "CarrotNavLaneGuideBlockEnabled",
-        "label": "Lane Guide Blocking",
-        "desc": "Let the phone app guided-lane arrows block lane changes toward non-guided lanes. Only ever adds blocking.",
-        "default": False
-      },{
-        "type": "section",
-        "label": "ONNX Vision Detection (BSD / Lane)"
-      },{
-        "type": "bool",
-        "param": "OnnxBsdEnabled",
-        "label": "ONNX Blind Spot Detection",
-        "desc": "Run the ONNX blind-spot model on the camera image and report side obstacles in the UI. Off unloads the model and frees its memory; the thresholds below have no effect.",
-        "default": False
-      },{
-        "type": "int",
-        "param": "OnnxBsdThreshold",
-        "label": "BSD Detection Threshold",
-        "desc": "Confidence threshold for ONNX blind-spot detection, in percent. Higher means fewer, more certain detections.",
-        "min": 25, "max": 100, "step": 5, "label_format": "percent"
-      },{
-        "type": "int",
-        "param": "OnnxBsdSmoothingMs",
-        "label": "BSD Smoothing Time",
-        "desc": "How long a blind-spot object must persist before it is reported.",
-        "min": 100, "max": 500, "step": 50, "label_format": "ms"
-      },{
-        "type": "int",
-        "param": "OnnxBsdIntervalMs",
-        "label": "BSD Inference Interval",
-        "desc": "Time between blind-spot inferences.",
-        "min": 50, "max": 1000, "step": 50, "label_format": "ms"
-      },{
-        "type": "int",
-        "param": "OnnxLaneThreshold",
-        "label": "Lane Detection Threshold",
-        "desc": "Confidence threshold for ONNX lane detection, in percent.",
-        "min": 5, "max": 100, "step": 5, "label_format": "percent"
-      },{
-        "type": "int",
-        "param": "OnnxLaneIntervalMs",
-        "label": "Lane Inference Interval",
-        "desc": "Time between lane inferences. Values below 600 ms are raised by the server, which would saturate a CPU core.",
-        "min": 600, "max": 2000, "step": 100, "label_format": "ms"
-      },{
-        "type": "bool",
-        "param": "BydBsdType2",
-        "label": "BYD BSD Type 2",
-        "desc": "Use the second blind-spot detection variant on BYD platforms.",
-        "default": False
-      },{
-        "type": "bool",
-        "param": "BydLatUseSiglin",
-        "label": "BYD Lateral Signal Lines",
-        "desc": "Use signal-line based lateral state on BYD platforms.",
-        "default": False
-      },{
-        "type": "bool",
-        "param": "BydLowSpdLong",
-        "label": "BYD Low Speed Longitudinal",
-        "desc": "Allow longitudinal control at low speed on BYD platforms.",
-        "default": False
-      },{
-        "type": "bool",
-        "param": "BydModifiedStockLong",
-        "label": "BYD Modified Stock Longitudinal",
-        "desc": "Run the modified stock longitudinal path on BYD platforms.",
-        "default": False
-      },{
-        "type": "bool",
-        "param": "BydMpcTsr",
-        "label": "BYD MPC TSR",
-        "desc": "Feed traffic-sign recognition into the BYD MPC.",
-        "default": False
-      },{
-        "type": "bool",
-        "param": "EnableExtRadar",
-        "label": "External Radar",
-        "desc": "Use an external radar unit instead of the stock one.",
-        "default": False
-      },{
-        "type": "bool",
-        "param": "UseRedPanda",
-        "label": "Use Red Panda",
-        "desc": "Select the BYD safety configuration for red panda hardware.",
-        "default": False
-      },{
-        "type": "int",
-        "param": "SpeedCorrect30",
-        "label": "Speed Correct @ 30 km/h",
-        "desc": "Dash-speed correction at 30 km/h, in tenths of km/h (10 = +1.0 km/h). Interpolated in between.",
-        "min": -50,
-        "max": 50,
-        "step": 1,
-        "default": 0
-      },{
-        "type": "int",
-        "param": "SpeedCorrect60",
-        "label": "Speed Correct @ 60 km/h",
-        "desc": "Dash-speed correction at 60 km/h, in tenths of km/h (10 = +1.0 km/h). Interpolated in between.",
-        "min": -50,
-        "max": 50,
-        "step": 1,
-        "default": 0
-      },{
-        "type": "int",
-        "param": "SpeedCorrect90",
-        "label": "Speed Correct @ 90 km/h",
-        "desc": "Dash-speed correction at 90 km/h, in tenths of km/h (10 = +1.0 km/h). Interpolated in between.",
-        "min": -50,
-        "max": 50,
-        "step": 1,
-        "default": 0
-      },{
-        "type": "int",
-        "param": "SpeedCorrect120",
-        "label": "Speed Correct @ 120 km/h",
-        "desc": "Dash-speed correction at 120 km/h, in tenths of km/h (10 = +1.0 km/h). Interpolated in between.",
-        "min": -50,
-        "max": 50,
-        "step": 1,
-        "default": 0
-      },{
-        "type": "bool",
-        "param": "HotspotOnBoot",
-        "label": "Wi-Fi Hotspot On Boot",
-        "desc": "Bring the Wi-Fi hotspot up on every boot instead of only when asked from the network page.",
-        "default": False
-      }],
+    "widgets": [
+      {"type": "section", "label": "Hardware / Tests"},
+      {"type": "bool", "param": "ShowDebugLog", "label": "Show Debug Log"},
+      {"type": "section", "label": "Navigation Control (advanced)"},
+      {"type": "bool", "param": "CarrotTrafficCongestionEnabled", "label": "Traffic Congestion Slowdown", "desc": "Fold the phone app traffic congestion report into map-based cruise control. Only ever lowers the target speed. Needs Smart Cruise Control - Map to be on as well."},
+      {"type": "bool", "param": "CarrotNavLaneGuideBlockEnabled", "label": "Lane Guide Blocking", "desc": "Let the phone app guided-lane arrows block lane changes toward non-guided lanes. Only ever adds blocking."},
+      {"type": "section", "label": "ONNX Vision Detection (BSD / Lane)"},
+      {"type": "bool", "param": "OnnxBsdEnabled", "label": "ONNX Blind Spot Detection", "desc": "Run the ONNX blind-spot model on the camera image and report side obstacles in the UI. Off unloads the model and frees its memory; the thresholds below have no effect."},
+      {"type": "option", "param": "OnnxBsdThreshold", "label": "BSD Detection Threshold", "min": 25, "max": 100, "step": 5, "desc": "Confidence threshold for ONNX blind-spot detection, in percent. Higher means fewer, more certain detections."},
+      {"type": "option", "param": "OnnxBsdSmoothingMs", "label": "BSD Smoothing Time", "min": 100, "max": 500, "step": 50, "desc": "How long a blind-spot object must persist before it is reported.", "label_format": "ms"},
+      {"type": "option", "param": "OnnxBsdIntervalMs", "label": "BSD Inference Interval", "min": 50, "max": 1000, "step": 50, "desc": "Time between blind-spot inferences.", "label_format": "ms"},
+      {"type": "option", "param": "OnnxLaneThreshold", "label": "Lane Detection Threshold", "min": 5, "max": 100, "step": 5, "desc": "Confidence threshold for ONNX lane detection, in percent."},
+      {"type": "option", "param": "OnnxLaneIntervalMs", "label": "Lane Inference Interval", "min": 600, "max": 2000, "step": 100, "desc": "Time between lane inferences. Values below 600 ms are raised by the server, which would saturate a CPU core.", "label_format": "ms"},
+    ],
   },
-
   "steering__mads": {
     "id": "steering__mads",
     "title": "Customize MADS",
@@ -2376,11 +1101,15 @@ SUBPANELS: dict[str, dict[str, Any]] = {
        "buttons": ["Off", "Audible", "Silent"],
        "desc": "Blocks the lane change if the model sees a road edge on your signaled side. "
                "Silent shows the alert without the chime."},
+      {"type": "separator"},
       {"type": "multiple_button", "param": "LaneChangeSmoothing", "label": "Lane Change Smoothing",
        "buttons": ["Off", "Fast", "Medium", "Slow", "Extra Slow"],
        "desc": "Slow automatic lane changes to a chosen pace. Off is stock; every pace is gentler than stock. The end-of-maneuver correction keeps its authority at every pace, so the car settles into the new lane without a wheel snap."},
     ],
   },
+  # [legacy / non-UI] Native following_profile_toggles.py folds this into the
+  # Cruise page (see PANELS["cruise"] following_profile_inline). Kept only for
+  # params_api.py PANEL_PARAM_WHITELIST compatibility; no UI links to it.
   "cruise__following_profiles": {
     "id": "cruise__following_profiles",
     "title": "Following Profile",

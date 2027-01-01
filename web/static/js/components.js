@@ -670,3 +670,39 @@ export function createDualButton(left, right, onLeft, onRight) {
   r?.addEventListener("click", onRight);
   return row;
 }
+
+// Native design tokens (openpilot/system/ui/sunnypilot/lib/styles.py + big UI
+// per-row button_width overrides) are published by design_tokens.py via
+// /api/opui/tokens. app.js applies the global DESIGN/COLORS/FONTS; these helpers
+// apply the per-row widths and SimpleButtonActionSP geometry without editing CSS.
+let designTokensPromise = null;
+
+export function fetchDesignTokens() {
+  if (!designTokensPromise) {
+    designTokensPromise = fetch("/api/opui/tokens")
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null);
+  }
+  return designTokensPromise;
+}
+
+export function applySegmentedButtonWidth(row, key) {
+  if (!row || !key) return;
+  fetchDesignTokens().then((tokens) => {
+    const width = tokens?.button_widths?.[key];
+    if (width) row.style.setProperty("--opui-segment-btn-w", `${width}px`);
+  }).catch(() => {});
+}
+
+export function applySimpleButtonToken(btn, key = "") {
+  if (!btn) return;
+  const withDesc = btn.classList.contains("opui-simple-btn--with-desc");
+  fetchDesignTokens().then((tokens) => {
+    const sb = { width: 800, height: 150, border_radius: 20, font_size: 60, ...(tokens?.simple_button || {}) };
+    const width = tokens?.button_widths?.[key] || sb.width;
+    btn.style.width = `${width}px`;
+    if (!withDesc && sb.height) btn.style.height = `${sb.height}px`;
+    if (sb.border_radius != null) btn.style.borderRadius = `${sb.border_radius}px`;
+    if (!withDesc && sb.font_size) btn.style.fontSize = `${sb.font_size}px`;
+  }).catch(() => {});
+}

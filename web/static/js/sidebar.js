@@ -225,28 +225,41 @@ export function updateSidebarRecording(st) {
   mic.hidden = !st?.recording_audio;
 }
 
-const EGPU_ASSETS = {
-  loading: "icons_mici/egpu.png",
-  failed: "icons_mici/egpu_orange.png",
-  green: "icons_mici/egpu_green.png",
-  gray: "icons_mici/egpu_gray.png",
+// Native sunnypilot/layouts/sidebar.py:20-21,50-52,67-87: chestnut icons
+// 180×133 centered inside HOME_BTN(60,860,180,180); no egpu*.png exists.
+const CHESTNUT_ASSETS = {
+  loading: "icons_mici/chestnut.png",
+  orange: "icons_mici/chestnut_orange.png",
+  green: "icons_mici/chestnut_green.png",
 };
 
 function assetUrl(rel) {
   return `/api/opui/assets/${rel.replace(/^\//, "")}`;
 }
 
-export function updateSidebarEgpu(st) {
+export function updateSidebarEgpu(st, carrotWebEnabled = false) {
   const btn = document.getElementById("btn-sidebar-bottom");
   if (!btn) return;
-  const state = st?.device?.egpu_state;
-  if (!state) {
+  const state = st?.device?.egpu_state?.state;
+  // Native base sidebar.py:197-198 only swaps the home icon when
+  // sunnypilot_ui() and not carrot_web_enabled.
+  const map = {
+    loading: { icon: CHESTNUT_ASSETS.loading, opacity: "", pulse: true },
+    waiting: { icon: CHESTNUT_ASSETS.green, opacity: "0.5", pulse: false },
+    uncompiled: { icon: CHESTNUT_ASSETS.orange, opacity: "1", pulse: false },
+    failed: { icon: CHESTNUT_ASSETS.orange, opacity: "1", pulse: false },
+    ready: { icon: CHESTNUT_ASSETS.green, opacity: "1", pulse: false },
+    active: { icon: CHESTNUT_ASSETS.green, opacity: "1", pulse: false },
+  };
+  const spec = carrotWebEnabled ? null : map[state];
+  if (!spec) {
     btn.classList.remove("opui-sidebar-btn--egpu", "opui-sidebar-btn--egpu-loading");
     btn.style.removeProperty("--opui-egpu-img");
+    btn.style.removeProperty("opacity");
     return;
   }
-  const icon = EGPU_ASSETS[state.state] || EGPU_ASSETS.gray;
   btn.classList.add("opui-sidebar-btn--egpu");
-  btn.classList.toggle("opui-sidebar-btn--egpu-loading", state.state === "loading");
-  btn.style.setProperty("--opui-egpu-img", `url("${assetUrl(icon)}")`);
+  btn.classList.toggle("opui-sidebar-btn--egpu-loading", !!spec.pulse);
+  btn.style.opacity = spec.opacity || "";
+  btn.style.setProperty("--opui-egpu-img", `url("${assetUrl(spec.icon)}")`);
 }

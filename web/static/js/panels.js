@@ -10,6 +10,7 @@ import { opuiWs } from "./ws.js";
 import {
   showConfirm, showKeyboard, showTextInput, showTree, showHtml, showMultiOption, showQrPair,
   createSpToggle, createProgressRow, createDualButton, bindRowExpand,
+  applySegmentedButtonWidth, applySimpleButtonToken,
 } from "./components.js?v=2";
 import { reopenOnboarding } from "./onboarding.js";
 
@@ -332,9 +333,16 @@ function formatOptionLabel(w, rawVal, panelData = panelDataRef) {
   if (fmt === "lagd_delay") return `${(val / 100).toFixed(2)}s`;
   if (fmt === "camera_offset") return `${(val / 100).toFixed(2)} m`;
   if (fmt === "seconds_1") return `${(val / 100).toFixed(1)}s`;
+  if (fmt === "seconds_2") return `${(val / 100).toFixed(2)}s`;
   if (fmt === "meters_1") return `${(val / 100).toFixed(1)}m`;
+  if (fmt === "degrees") return `${val}\u00b0`;
   if (fmt === "custom_sr") return val === 0 ? t("Stock") : (val / 10.0).toFixed(1);
   if (fmt === "percent") return `${val} %`;
+  if (fmt === "percent_compact") return `${val}%`;
+  if (fmt === "label_map") {
+    const mapped = w.label_map?.[String(val)];
+    return mapped != null ? t(mapped) : String(val);
+  }
   if (fmt === "ms") return `${val} ms`;
   if (fmt === "lane_turn_speed") {
     const mph = val / 100;
@@ -1231,6 +1239,13 @@ function updateEngagedWidgets() {
     const input = row.querySelector("input[type=checkbox], button");
     if (input) input.disabled = disabled;
   });
+  root.querySelectorAll("[data-disabled-if-engaged='1']").forEach((row) => {
+    const disabled = !!globalState.engaged;
+    const input = row.querySelector("input[type=checkbox], button");
+    const label = row.querySelector(".opui-sp-toggle");
+    if (input) input.disabled = disabled;
+    label?.classList.toggle("disabled", disabled);
+  });
 }
 
 function panelVisibilityHash(data) {
@@ -1249,7 +1264,7 @@ export function applyPanelSync(data) {
   // feed them the fresh param snapshot here (no reload needed).
   if (data.custom === "device") applyDeviceValues(data.values);
   else if (data.custom === "sunnylink") applySunnylinkValues(data.values);
-  else if (data.custom === "following_profile") applyFollowingProfileValues(data.values);
+  else if (data.custom === "following_profile" || currentPanelRef === "cruise") applyFollowingProfileValues(data.values);
   if (data.custom === "software") {
     // The software panel's version/download/branch rows live outside the
     // widget DOM, so the value-patching path below never touches them —
@@ -1641,11 +1656,26 @@ export async function renderPanel(panelId, container, titleEl, options = {}) {
     await renderFollowingProfilePanel(container, data);
     return;
   }
+  // Home Firehose card opens panel "sunnylink" with page="firehose"; Cloud is
+  // now a generic 4-row landing page (native cloud.py:88-93), so route that
+  // entry to the Firehose sub-page here.
+  if (panelId === "sunnylink" && cloudPage === "firehose") {
+    await renderCloudFirehosePage(container);
+    return;
+  }
 
   renderGenericPanel(container, data, panelId);
   updateDisplayDependencies(data);
+  updateEngagedWidgets();
+  updateToggleCapabilities(globalState);
+  updateCruiseCapabilities(globalState);
+  updateVisualsCapabilities(globalState);
+  updateSteeringCapabilities(globalState);
+  updateDeveloperCapabilities(globalState);
   if (panelId === "steering__mads") updateMadsSubpanel(globalState);
   if (panelId === "steering__lane_change") updateLaneChangeSubpanel(globalState);
+  if (panelId === "steering__torque") updateTorqueSubpanel(globalState);
+  if (panelId === "cruise__sla") updateSlaCapabilities(globalState);
   if (data.custom === "software") updateSoftwareExtras(globalState);
   lastPanelVisibilityHash = panelVisibilityHash(data);
 }
@@ -2063,6 +2093,7 @@ function renderWidget(w, panelData) {
     if (w.custom === "webui_update") return renderWebUiUpdateRow();
     if (w.custom === "carrot_navi_debug") return renderCarrotNaviDebugRow(w);
     if (w.custom === "flm_status") return renderFlmStatusRow(w);
+    if (w.custom === "following_profile_inline") return renderFollowingProfileInlineBlock();
     if (w.custom === "device_calibration") return null;
     return null;
   }
@@ -2144,6 +2175,16 @@ function renderReadonlyRow(w) {
       <div class="opui-sp-row-title">${escapeHtml(t(w.label))}</div>
     </div>
     <div class="opui-row-value">${escapeHtml(val)}</div>`;
+  // Native cloud.py:92 reads zoomlink identity.name(); prefer a live value when
+  // the catalog has no static value for SupportName.
+  if (w.param === "SupportName" && !w.value) {
+    apiGet("/api/opui/params/SupportName").then((r) => {
+      if (r?.ok && r.value) {
+        const el = row.querySelector(".opui-row-value");
+        if (el) el.textContent = formatValue(r.value);
+      }
+    }).catch(() => {});
+  }
   return row;
 }
 
@@ -2189,6 +2230,7 @@ function renderBoolRow(w) {
   if (w.capability) row.dataset.capability = w.capability;
   if (w.needs_cycle) row.dataset.needsCycle = "1";
   if (w.offroad_only) row.dataset.offroadOnly = "1";
+  if (w.disabled_if_engaged) row.dataset.disabledIfEngaged = "1";
   if (stacked) {
     row.classList.add("opui-sp-row--stacked", "opui-sp-row--toggle-below");
     const title = document.createElement("div");
@@ -2218,6 +2260,7 @@ function renderMultipleButtonRow(w, panelData) {
   const group = document.createElement("div");
   group.className = "opui-multi-btn-group";
   if (inline) group.classList.add("opui-multi-btn-group--inline");
+  applySegmentedButtonWidth(group, w.param);
   buttons.forEach((label, i) => {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -2448,6 +2491,7 @@ function renderSubpanelRow(w) {
     btn.textContent = t(w.label || w.button);
   }
   if (w.target) btn.dataset.subpanel = w.target;
+  applySimpleButtonToken(btn, w.target || "");
   if (w.offroad_only) btn.dataset.offroadOnly = "1";
   if (w.requires?.param) {
     btn.dataset.requiresParam = w.requires.param;
@@ -3135,6 +3179,21 @@ function renderActionRow(w) {
       }
       return;
     }
+    if (w.action === "cloud_send_drive" || w.action === "cloud_open_sunnylink" || w.action === "cloud_open_firehose") {
+      const page = w.action === "cloud_send_drive" ? "drives"
+        : w.action === "cloud_open_sunnylink" ? "sunnylink" : "firehose";
+      await showCloudSubpage(page);
+      return;
+    }
+    if (w.action === "eps_flash" || w.action === "radar_race_test") {
+      // Native big UI opens a dedicated on-screen procedure page; WebUI has no
+      // backend for EPS firmware flashing or the radar race test yet.
+      await showHtml({
+        title: t(w.label),
+        html: `<p>${escapeHtml(t(w.desc || ""))}</p><p class="opui-muted">${escapeHtml(t("This procedure must be run from the in-car display."))}</p>`,
+      });
+      return;
+    }
     if (w.action === "models_sync") {
       await runModelsSyncRefresh(btn, btn.textContent);
       return;
@@ -3579,8 +3638,23 @@ async function renderBluetoothPanel(container, data) {
   let autoScanned = false;
   let installing = false;
   let scanningUntil = 0;
+  let btSubpage = null;
+  let grants = [];
 
   const api = (op, payload) => op ? apiPost(`/api/opui/bluetooth/${op}`, payload || {}) : apiGet('/api/opui/bluetooth');
+
+  async function loadGrants() {
+    try {
+      const r = await apiGet('/api/opui/params/SunnylinkLocalBleGrants');
+      let raw = r?.value;
+      if (typeof raw === 'string') {
+        try { raw = JSON.parse(raw); } catch (_) { raw = []; }
+      }
+      grants = Array.isArray(raw) ? raw : [];
+    } catch (_) {
+      grants = [];
+    }
+  }
 
   function isScanningActive() {
     return (state.adapters?.some(a => a.discovering) || false) && Date.now() < scanningUntil;
@@ -3597,6 +3671,7 @@ async function renderBluetoothPanel(container, data) {
       } catch (_) {
         state.bluetoothAllowed = false;
       }
+      await loadGrants();
       render();
     } catch (e) {
       console.error('Bluetooth poll error:', e);
@@ -4086,7 +4161,30 @@ async function renderBluetoothPanel(container, data) {
       return;
     }
 
-    renderHeader();
+    // Native SP/layouts/settings/bluetooth.py:72-130: Bluetooth toggle,
+    // "Connect phone" simple button, dynamic paired phone REMOVE rows, then
+    // "Bluetooth remote" OPEN row. BlueZ scan/pair lives inside Connect phone.
+    if (btSubpage === 'connect_phone') {
+      const backBtn = makeBtn(t('Back'), 'opui-btn opui-btn--dialog', () => {
+        btSubpage = null;
+        render();
+      });
+      root.appendChild(backBtn);
+      renderHeader();
+      if (!draft) {
+        renderDeviceList();
+        handlePrompt();
+      } else {
+        renderEditor();
+      }
+      if (!autoScanned && state.radioEnabled) {
+        autoScanned = true;
+        scanningUntil = Date.now() + 32000;
+        api('scan').catch(() => {});
+      }
+      return;
+    }
+
     root.appendChild(makeRow(t('Bluetooth'), t('Allow phones to connect to this device over Bluetooth.'),
       makeToggle(!!state.bluetoothAllowed, false, async (checked) => {
         try {
@@ -4094,19 +4192,52 @@ async function renderBluetoothPanel(container, data) {
           await refresh();
         } catch (e) { toast(e.message); }
       })));
-    if (!draft) {
-      renderDeviceList();
-      handlePrompt();
-    } else {
-      renderEditor();
+    appendSpSeparator(root);
+
+    const connectWrap = document.createElement('div');
+    connectWrap.className = 'opui-subpanel-wrap';
+    const connectBtn = makeBtn(t('Connect phone'), 'opui-simple-btn', () => {
+      btSubpage = 'connect_phone';
+      render();
+    });
+    connectBtn.disabled = !state.bluetoothAllowed;
+    applySimpleButtonToken(connectBtn);
+    connectWrap.appendChild(connectBtn);
+    root.appendChild(connectWrap);
+    appendSpSeparator(root);
+
+    // Dynamic paired-phone rows sit above the Bluetooth remote entry.
+    for (const phone of grants) {
+      const name = String(phone?.name || '').slice(0, 80);
+      const spki = phone?.spki;
+      if (!name || !spki) continue;
+      const removeBtn = makeBtn(t('REMOVE'), 'opui-btn opui-btn--action', async () => {
+        const ok = await showConfirm({
+          message: t('Remove "{}"?').replace('{}', name),
+          confirmText: t('Remove'),
+        });
+        if (!ok) return;
+        try {
+          if (state.bluetoothAllowed) {
+            await apiPut('/api/opui/params/SunnylinkLocalConnectPhoneRequest', {
+              value: JSON.stringify({ seq: Date.now() * 1000, action: 'remove', phone: spki }),
+            });
+          } else {
+            await apiPut('/api/opui/params/SunnylinkLocalBleGrants', {
+              value: JSON.stringify(grants.filter((g) => g?.spki !== spki)),
+            });
+          }
+          await refresh();
+        } catch (e) { toast(e.message); }
+      });
+      root.appendChild(makeRow(name, '', removeBtn));
+      appendSpSeparator(root);
     }
 
-    // Auto-scan once when entering a ready state
-    if (!autoScanned && state.radioEnabled) {
-      autoScanned = true;
-      scanningUntil = Date.now() + 32000;
-      api('scan').catch(() => {});
-    }
+    const remoteBtn = makeBtn(t('OPEN'), 'opui-btn opui-btn--action', () => {
+      if (onNavigateSubpanel) onNavigateSubpanel('bluetooth__advanced');
+    });
+    root.appendChild(makeRow(t('Bluetooth remote'), t('Pair a Bluetooth remote and map its buttons.'), remoteBtn));
   }
 
   await refresh();
@@ -6101,6 +6232,93 @@ function createSunnylinkToggleRow(w, rightValue, disabled, slStatus) {
   return row;
 }
 
+// Native SP/layouts/settings/following_profile_toggles.py:68-90 — the three
+// per-personality preset pickers are inline in the Cruise scroller, not a
+// separate panel. The master switch is the preceding bool row in the catalog.
+function renderFollowingProfileInlineBlock() {
+  const wrap = document.createElement("div");
+  wrap.className = "opui-following-profile-inline";
+  const gen = panelRenderGen;
+  apiGet("/api/opui/following-profile").then((fp) => {
+    if (panelRenderStale(gen) || !fp?.ok) return;
+    const sel = { ...(fp.selection || {}) };
+    const presets = fp.presets || ["close", "medium", "far"];
+    const presetLabels = { close: t("Close"), medium: t("Medium"), far: t("Far") };
+    const personalityTitles = {
+      aggressive: t("Aggressive Personality"),
+      standard: t("Standard Personality"),
+      relaxed: t("Relaxed Personality"),
+    };
+    const personalityDescs = {
+      aggressive: t("Preset used for the aggressive driving personality: close (1.25 s -> 1.0 s), medium (1.45 s -> 1.2 s) or far (1.6 s -> 1.4 s), low speed -> highway speed."),
+      standard: t("Preset used for the standard driving personality: close (1.25 s -> 1.0 s), medium (1.45 s -> 1.2 s) or far (1.6 s -> 1.4 s), low speed -> highway speed."),
+      relaxed: t("Preset used for the relaxed driving personality: close (1.25 s -> 1.0 s), medium (1.45 s -> 1.2 s) or far (1.6 s -> 1.4 s), low speed -> highway speed."),
+    };
+    const blocks = [];
+    for (const personality of Object.keys(personalityTitles)) {
+      const row = document.createElement("div");
+      row.className = "opui-sp-row opui-sp-row--stacked opui-sp-row--segmented";
+      row.dataset.param = "LongitudinalFollowingProfile." + personality;
+      row.dataset.fpRow = personality;
+      const text = document.createElement("div");
+      text.className = "opui-sp-row-text";
+      text.innerHTML = `<div class="opui-sp-row-title">${escapeHtml(personalityTitles[personality])}</div>`;
+      const group = document.createElement("div");
+      group.className = "opui-multi-btn-group";
+      for (const preset of presets) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = presetLabels[preset] || preset;
+        btn.dataset.preset = preset;
+        btn.classList.toggle("selected", sel[personality] === preset);
+        btn.addEventListener("click", async () => {
+          const res = await apiPut("/api/opui/following-profile", { selection: { [personality]: preset } });
+          if (!res.ok) { toast(res.error || t("Save failed")); return; }
+          sel[personality] = preset;
+          group.querySelectorAll("button").forEach((b) => b.classList.toggle("selected", b === btn));
+        });
+        group.appendChild(btn);
+      }
+      row.append(text, group);
+      bindRowExpand(row, { desc: personalityDescs[personality] });
+      wrap.appendChild(row);
+      blocks.push(row);
+    }
+    const applyEnabled = (on) => { blocks.forEach((row) => { row.hidden = !on; }); };
+    const syncCapabilities = () => {
+      const hasLong = globalState?.has_longitudinal_control !== false;
+      blocks.forEach((row) => row.querySelectorAll("button").forEach((b) => { b.disabled = !hasLong; }));
+    };
+    followingProfileUi = {
+      applyValues: (values) => {
+        if (!values) return;
+        if (Object.prototype.hasOwnProperty.call(values, "LongitudinalFollowingProfileEnabled")) {
+          applyEnabled(paramIsOn(values.LongitudinalFollowingProfileEnabled));
+        }
+        if (Object.prototype.hasOwnProperty.call(values, "LongitudinalFollowingProfile")) {
+          const raw = values.LongitudinalFollowingProfile;
+          if (!raw) return;
+          try {
+            const doc = JSON.parse(typeof raw === "string" ? raw : JSON.stringify(raw));
+            if (doc && typeof doc === "object") {
+              for (const row of blocks) {
+                const preset = doc[row.dataset.fpRow]?.preset;
+                if (!preset) continue;
+                sel[row.dataset.fpRow] = preset;
+                row.querySelectorAll("button").forEach((b) => b.classList.toggle("selected", b.dataset.preset === preset));
+              }
+            }
+          } catch {}
+        }
+      },
+      syncCapabilities,
+    };
+    applyEnabled(paramIsOn(panelDataRef?.values?.LongitudinalFollowingProfileEnabled));
+    syncCapabilities();
+  }).catch(() => {});
+  return wrap;
+}
+
 async function renderFollowingProfilePanel(container, data) {
   const gen = beginPanelRender();
   container.innerHTML = "";
@@ -6240,6 +6458,15 @@ function applyFollowingProfileValues(values) {
   followingProfileUi?.applyValues?.(values);
 }
 
+async function hideCloudSubpage() {
+  const container = document.getElementById("panel-content");
+  if (!container) return;
+  cloudPage = null;
+  let data = panelDataRef?.id === "sunnylink" ? panelDataRef : null;
+  if (!data) data = await apiGet("/api/opui/panels/sunnylink");
+  if (data?.ok) renderGenericPanel(container, data, "sunnylink");
+}
+
 function renderCloudFirehosePage(container) {
   const wrap = document.createElement("div");
   wrap.className = "opui-cloud-page";
@@ -6248,17 +6475,45 @@ function renderCloudFirehosePage(container) {
   back.id = "cloud-page-back";
   back.className = "opui-btn opui-btn--dialog";
   back.textContent = t("Back");
-  back.addEventListener("click", () => {
-    cloudPage = null;
-    window.dispatchEvent(new CustomEvent("opui:open-settings", {
-      detail: { panel: "sunnylink" },
-    }));
-  });
+  back.addEventListener("click", () => { hideCloudSubpage(); });
   wrap.appendChild(back);
   const body = document.createElement("div");
   wrap.appendChild(body);
   container.replaceChildren(wrap);
   return renderFirehosePanel(body);
+}
+
+// Native SP/layouts/settings/cloud.py:77-121: Cloud is a 4-row landing page;
+// Send a Drive, sunnylink and Firehose open as pages inside it with a Back button.
+async function showCloudSubpage(kind) {
+  const container = document.getElementById("panel-content");
+  if (!container) return;
+  const gen = beginPanelRender();
+  const wrap = document.createElement("div");
+  wrap.className = "opui-cloud-page";
+  const back = document.createElement("button");
+  back.type = "button";
+  back.id = "cloud-page-back";
+  back.className = "opui-btn opui-btn--dialog";
+  back.textContent = t("Back");
+  back.addEventListener("click", () => { hideCloudSubpage(); });
+  wrap.appendChild(back);
+  const body = document.createElement("div");
+  wrap.appendChild(body);
+  container.replaceChildren(wrap);
+  if (kind === "firehose") {
+    await renderFirehosePanel(body);
+  } else if (kind === "sunnylink") {
+    const data = await apiGet("/api/opui/panels/sunnylink");
+    if (!panelRenderStale(gen) && data?.ok) await renderSunnylinkPanel(body, data);
+  } else if (kind === "drives") {
+    const empty = document.createElement("div");
+    empty.className = "opui-muted opui-cloud-drives-empty";
+    empty.style.padding = "20px";
+    empty.style.fontSize = "50px";
+    empty.textContent = t("No drives on this device.");
+    body.appendChild(empty);
+  }
 }
 
 async function renderSunnylinkPanel(container, data) {

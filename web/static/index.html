@@ -6,6 +6,7 @@
   <title>openpilot</title>
   <link rel="icon" href="/static/favicon.svg?v=2" type="image/svg+xml" />
   <link rel="stylesheet" href="/static/css/opui.css?v=143" />
+  <link rel="stylesheet" href="/static/css/onroad_hud.css?v=1" />
 </head>
 <body>
   <div id="bootstrap-banner" class="opui-bootstrap-banner" hidden></div>
@@ -310,18 +311,22 @@
         </div>
       </div>
       <div id="onboarding-training" hidden>
-        <div id="onboarding-training-copy">
-          <h2 id="onboarding-training-title" class="opui-onboarding-title"></h2>
-          <div id="onboarding-training-body" class="opui-onboarding-desc"></div>
-        </div>
-        <img id="onboarding-training-img" class="opui-onboarding-training-img" alt="" />
-        <div class="opui-onboarding-progress"><div id="onboarding-training-progress"></div></div>
-        <p id="onboarding-training-step" class="opui-muted"></p>
-        <div class="opui-dialog-actions">
-          <button type="button" id="onboarding-training-back" class="opui-btn" hidden>Back</button>
-          <button type="button" id="onboarding-training-skip" class="opui-btn">Skip</button>
-          <button type="button" id="onboarding-training-restart" class="opui-btn" hidden>Restart</button>
-          <div id="onboarding-training-actions" class="opui-onboarding-actions"></div>
+        <div id="onboarding-training-stage" class="opui-training-stage">
+          <div id="onboarding-training-copy">
+            <div id="onboarding-training-badge" hidden></div>
+            <img id="onboarding-training-icon" alt="" hidden />
+            <h2 id="onboarding-training-title" class="opui-onboarding-title"></h2>
+            <div id="onboarding-training-body" class="opui-onboarding-desc"></div>
+            <div id="onboarding-training-prompt" hidden></div>
+          </div>
+          <img id="onboarding-training-img" class="opui-onboarding-training-img" alt="" />
+          <div id="onboarding-training-mads" class="opui-onboarding-mads" hidden></div>
+          <canvas id="onboarding-training-overlay" class="opui-onboarding-training-overlay" width="810" height="1080" hidden></canvas>
+          <button type="button" id="onboarding-training-next" class="opui-training-next" hidden></button>
+          <div id="onboarding-training-tap" class="opui-training-tap" hidden></div>
+          <div id="onboarding-training-guides" class="opui-training-guides"></div>
+          <button type="button" id="onboarding-training-back" class="opui-training-back" hidden></button>
+          <div id="onboarding-training-progress-wrap" class="opui-onboarding-progress" hidden><div id="onboarding-training-progress"></div></div>
         </div>
       </div>
       <div id="onboarding-decline" hidden>

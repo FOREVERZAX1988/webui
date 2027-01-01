@@ -96,6 +96,9 @@ function applyDesignTokens(tokens) {
   if (d.sidebar_width) root.style.setProperty("--sidebar-w", `${d.sidebar_width}px`);
   if (d.onroad_sidebar_width) root.style.setProperty("--onroad-sidebar-w", `${d.onroad_sidebar_width}px`);
   if (d.border_size) root.style.setProperty("--border-w", `${d.border_size}px`);
+  if (d.panel_margin != null) root.style.setProperty("--opui-panel-margin", `${d.panel_margin}px`);
+  if (d.close_btn_size != null) root.style.setProperty("--opui-close-btn-size", `${d.close_btn_size}px`);
+  if (d.list_font_size != null) root.style.setProperty("--opui-list-font-size", `${d.list_font_size}px`);
   if (d.border_roundness != null) {
     root.style.setProperty("--border-roundness", String(d.border_roundness));
     root.style.setProperty("--border-r", `calc(min(100cqw, 100cqh) * ${d.border_roundness})`);
@@ -131,7 +134,23 @@ function applyDesignTokens(tokens) {
       src: url("${assetUrl(path)}") format("${path.endsWith(".otf") ? "opentype" : "truetype"}");
     }`;
     }).join("\n");
-  style.textContent = faces;
+  // Native system/ui/lib/application.py:159-174,1125-1145 uses OpFont-*.otf
+  // (weights mapped from Inter) for zh-CHS/zh-CHT/ja/ko and
+  // NotoSansThai-Regular.ttf for th; register them as CJK/Thai fallbacks so
+  // WebUI text renders with the same glyphs and weights as the big UI.
+  const fallbackFaces = [
+    ["OpFont", 400, "selfdrive/assets/fonts/OpFont-Regular.otf"],
+    ["OpFont", 500, "selfdrive/assets/fonts/OpFont-Medium.otf"],
+    ["OpFont", 600, "selfdrive/assets/fonts/OpFont-SemiBold.otf"],
+    ["OpFont", 700, "selfdrive/assets/fonts/OpFont-Bold.otf"],
+    ["NotoSansThai", 400, "selfdrive/assets/fonts/NotoSansThai-Regular.ttf"],
+  ].map(([family, weight, path]) => `
+    @font-face {
+      font-family: "${family}";
+      font-weight: ${weight};
+      src: url("${assetUrl(path)}") format("${path.endsWith(".otf") ? "opentype" : "truetype"}");
+    }`).join("\n");
+  style.textContent = faces + fallbackFaces;
   if (!style.parentNode) document.head.appendChild(style);
 
   applySidebarAssets();
@@ -223,7 +242,6 @@ function applySidebarAssets() {
     bottomBtn.style.setProperty("--sidebar-home-img", `url("${homeImg}")`);
     bottomBtn.style.setProperty("--sidebar-flag-img", `url("${flagImg}")`);
     bottomBtn.style.setProperty("--sidebar-carrot-web-img", `url("${assetUrl("selfdrive/assets/icons/carrot_web.png")}")`);
-    bottomBtn.style.backgroundSize = "100% 100%";
   }
   const micBtn = document.getElementById("sidebar-mic");
   if (micBtn) {
@@ -661,12 +679,14 @@ async function bootstrap() {
 
 function handleState(st) {
   lastUiState = st;
+  // Native developer_ui/__init__.py:119 moves the right column to the left on RHD.
+  document.documentElement.dataset.rhd = st.is_rhd ? "1" : "0";
   carrotWebEnabled = !!st.carrot_web_enabled;
   setGlobalState(st);
   updateSidebarMetrics(st);
   updateSidebarMode(!!st.started, carrotWebEnabled);
   updateSidebarRecording(st);
-  updateSidebarEgpu(st);
+  updateSidebarEgpu(st, carrotWebEnabled);
   updateScreenSaverState(st);
   updateAlertSound(st);
 

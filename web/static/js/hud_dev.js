@@ -86,8 +86,15 @@ const DEV_SIDEBAR_STATS = {
   lat: 0,
   long: 0,
   maxAccel: 0,
+  maxSteerAngle: 0,
+  maxTorque: 0,
+  torqueTimer: 0,
   wasStarted: false,
 };
+
+// Native developer_sidebar.py:39-42, 319-340 accent bar colours for metrics
+// 3..7: locked green, live auto-tune blue, FLM override red.
+const ACCENT_COLORS = { green: "#22c55e", blue: "#3b82f6", red: "#ef4444", white: "#ffffff" };
 
 function devSidebarMetric(id, st, stats, unit, conv) {
   const opt = (name) => (st[name] != null ? Number(st[name]) : NaN);
@@ -110,8 +117,10 @@ function devSidebarMetric(id, st, stats, unit, conv) {
     case 7: return ["STEER STIFF", fmt(opt("stiffness_factor"))];
     case 8: return ["LATERAL %", stats.total ? `${((stats.lat / stats.total) * 100).toFixed(2)}%` : "0.00%"];
     case 9: return ["LONG %", stats.total ? `${((stats.long / stats.total) * 100).toFixed(2)}%` : "0.00%"];
-    case 10: return ["STEER ANGLE", angle == null ? "N/A" : `${angle}°`];
-    case 11: return ["TORQUE %", torque == null ? "N/A" : `${torque}%`];
+    case 10: return ["STEER ANGLE", angle == null ? "N/A"
+      : (stats.maxSteerAngle > 0 || stats.torqueTimer > 0 ? `${angle}° - (${Math.max(stats.maxSteerAngle, angle)}°)` : `${angle}°`)];
+    case 11: return ["TORQUE %", torque == null ? "N/A"
+      : (stats.maxTorque > 0 || stats.torqueTimer > 0 ? `${torque}% - (${Math.max(stats.maxTorque, torque)}%)` : `${torque}%`)];
     case 12: return ["ACT ACCEL", Number.isFinite(opt("act_accel")) ? `${(opt("act_accel") * conv).toFixed(2)}${unit}` : "N/A"];
     case 13: return ["DANGER %", opt("danger_factor") != null ? `${(opt("danger_factor") * 100).toFixed(2)}%` : "N/A"];
     case 14: return ["ACCEL JERK", fmt(opt("accel_jerk"), 2)];
@@ -141,9 +150,27 @@ export function updateDeveloperSidebar(st) {
     DEV_SIDEBAR_STATS.lat = 0;
     DEV_SIDEBAR_STATS.long = 0;
     DEV_SIDEBAR_STATS.maxAccel = 0;
+    DEV_SIDEBAR_STATS.maxSteerAngle = 0;
+    DEV_SIDEBAR_STATS.maxTorque = 0;
+    DEV_SIDEBAR_STATS.torqueTimer = 0;
     DEV_SIDEBAR_STATS.wasStarted = true;
   }
   if (!st.gas_pressed && !st.gasPressed) DEV_SIDEBAR_STATS.maxAccel = Math.max(DEV_SIDEBAR_STATS.maxAccel, accel);
+  // Native developer_sidebar.py:230-247: max-hold for 10s after torque >= 50%.
+  const currAngle = st.steering_angle_deg != null ? Math.round(Math.abs(Number(st.steering_angle_deg))) : 0;
+  const torqueSource = st.controls?.act_torque != null ? Math.abs(Number(st.controls.act_torque)) * 100
+    : (st.torque_utilization != null ? Math.abs(Number(st.torque_utilization)) * 100 : 0);
+  const currTorque = Math.round(torqueSource);
+  const now = performance.now() / 1000;
+  if (currTorque >= 50) {
+    DEV_SIDEBAR_STATS.maxSteerAngle = Math.max(DEV_SIDEBAR_STATS.maxSteerAngle, currAngle);
+    DEV_SIDEBAR_STATS.maxTorque = Math.max(DEV_SIDEBAR_STATS.maxTorque, currTorque);
+    DEV_SIDEBAR_STATS.torqueTimer = now;
+  } else if (DEV_SIDEBAR_STATS.torqueTimer > 0 && now - DEV_SIDEBAR_STATS.torqueTimer >= 10) {
+    DEV_SIDEBAR_STATS.maxTorque = 0;
+    DEV_SIDEBAR_STATS.maxSteerAngle = 0;
+    DEV_SIDEBAR_STATS.torqueTimer = 0;
+  }
   const standstill = !!st.standstill;
   const reverse = String(st.gear_shifter || st.gearShifter || "").toLowerCase() === "reverse";
   if (!standstill && !reverse) {
@@ -157,7 +184,11 @@ export function updateDeveloperSidebar(st) {
     const metric = devSidebarMetric(id, st, DEV_SIDEBAR_STATS, unit, conv);
     if (!metric) return "";
     const [label, value] = metric;
-    return `<div class="opui-dev-sidebar-card">
+    // Native accent bar is white for metrics 1/2/8..17 and green/blue/red
+    // for tuning metrics 3..7, computed from live/FLM params by state_api.py.
+    const accent = st.dev_sidebar_accents?.[id]
+      || (id >= 3 && id <= 7 ? ACCENT_COLORS.green : ACCENT_COLORS.white);
+    return `<div class="opui-dev-sidebar-card" data-metric="${id}" data-accent="${accent}">
       <div class="opui-dev-sidebar-card-text">
         <span class="opui-dev-sidebar-label">${escapeHtml(tr(label))}</span>
         ${value ? `<span class="opui-dev-sidebar-value">${escapeHtml(tr(value))}</span>` : ""}

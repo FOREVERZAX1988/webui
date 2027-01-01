@@ -12,6 +12,7 @@ const UNKNOWN = "#919199";
 const WARNING = "#ff9769";
 const HANDS = "#a0cce5";
 
+let wrap = null;
 let canvas = null;
 let ctx = null;
 let lastDrawTime = 0;
@@ -27,12 +28,21 @@ function resetExpression() {
   modelProgress = 0;
 }
 
+// Native dm_preview.py:48-53 + augmented_road_view.py:120-126: 210x175 at
+// content-rect local (20, 830) i.e. #hud local left 20px, bottom 15px.
 export function initPearlEyes() {
-  canvas = document.getElementById("dm-pearl-eyes-canvas");
+  wrap = document.getElementById("dm-pearl-eyes-wrap");
+  if (!wrap) {
+    const hud = document.getElementById("hud");
+    if (!hud) return null;
+    wrap = document.createElement("div");
+    wrap.id = "dm-pearl-eyes-wrap";
+    wrap.className = "opui-dm-pearl-eyes-wrap";
+    wrap.hidden = true;
+    hud.appendChild(wrap);
+  }
+  canvas = wrap.querySelector("#dm-pearl-eyes-canvas");
   if (!canvas) {
-    // Create canvas inside dm-arc-wrap
-    const wrap = document.getElementById("dm-arc-wrap");
-    if (!wrap) return null;
     canvas = document.createElement("canvas");
     canvas.id = "dm-pearl-eyes-canvas";
     canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;";
@@ -135,12 +145,18 @@ function roundRect(ctx, x, y, w, h, r) {
 }
 
 export function drawPearlEyes(dmState, driverState, engaged, alertVisible) {
-  if (!canvas || !ctx) {
+  // Native driver_preview.py:53-57: visible only when enabled or AlwaysOnDM
+  // and no alert is being rendered.
+  if (!engaged || alertVisible) {
+    hidePearlEyes();
+    return false;
+  }
+  if (!canvas || !ctx || !wrap) {
     if (!initPearlEyes()) return false;
   }
-
-  const wrap = document.getElementById("dm-arc-wrap");
   if (!wrap) return false;
+  wrap.hidden = false;
+  canvas.hidden = false;
 
   const now = performance.now() / 1000;
   const rect = wrap.getBoundingClientRect();
@@ -262,14 +278,13 @@ export function drawPearlEyes(dmState, driverState, engaged, alertVisible) {
 }
 
 export function hidePearlEyes() {
-  if (canvas) {
-    canvas.hidden = true;
-  }
+  if (wrap) wrap.hidden = true;
+  if (canvas) canvas.hidden = true;
   resetExpression();
 }
 
 export function showPearlEyes() {
-  if (canvas) {
-    canvas.hidden = false;
-  }
+  if (!wrap && !initPearlEyes()) return;
+  if (wrap) wrap.hidden = false;
+  if (canvas) canvas.hidden = false;
 }

@@ -169,7 +169,8 @@ function applyCruiseRadius() {
   const w = cruise.offsetWidth;
   const h = cruise.offsetHeight;
   if (w > 0 && h > 0) {
-    cruise.style.borderRadius = `${Math.round(Math.min(w, h) * 0.35)}px`;
+    // Native hud_renderer.py:115 roundness=0.35 -> radius = 0.35 * min(w,h) / 2.
+    cruise.style.borderRadius = `${Math.round(Math.min(w, h) * 0.35 / 2)}px`;
   }
 }
 
@@ -242,6 +243,10 @@ function updateCameraBottomFade(st) {
 export function updateOnroadHud(st) {
   if (!st?.ok) return;
   lastOnroadState = st;
+  // WebUI-only Carrot glass overlays (no counterpart in the BIG UI onroad
+  // renderers). Kept intentionally as browser/headless exceptions: they occupy
+  // the lower-centre road area and do not overlap the 1:1 native HUD widgets
+  // aligned in onroad_hud.css / hud_sp.js / hud_confidence.js.
   updateCarrotNav(st);
   updateAmapBars(st);
   updateCarrotCrossroad(st);
@@ -326,7 +331,9 @@ export function updateOnroadHud(st) {
         if (size === "full") alertBar.classList.add("opui-alert--full");
         else if (size === "small") alertBar.classList.add("opui-alert--small");
         else alertBar.classList.add("opui-alert--mid");
-        const heightPx = Number(st.alert?.height_px);
+        // Native alert_renderer.py:17-29,176-182: height h includes
+        // ALERT_MARGIN=40 on top and bottom, so the visible bar is h-80.
+        const heightPx = Number(st.alert?.height_px) - 80;
         alertBar.classList.toggle("opui-alert--dynamic", heightPx > 0);
         if (heightPx > 0) {
           alertBar.style.minHeight = `${heightPx}px`;

@@ -131,6 +131,14 @@ def snapshot_dm_arc(sm: Any, engaged: bool, started_frame: int = 0) -> dict[str,
     ]
 
     prob = float(getattr(dm_state, "awareProb", 0) or 0) if dm_state else 0.0
+    # Native sunnypilot/onroad/driver_state.py:144 reads
+    # dm_state.visionPolicyState.awarenessPercent for the orange/green cone.
+    awareness_percent = None
+    if dm_state is not None and hasattr(dm_state, "visionPolicyState"):
+      try:
+        awareness_percent = float(getattr(dm_state.visionPolicyState, "awarenessPercent", 0) or 0)
+      except Exception:
+        awareness_percent = None
     pose = [float(driver_orient[0]), float(driver_orient[1]), float(driver_orient[2])]
 
     position_x = SVG_CENTER
@@ -149,6 +157,7 @@ def snapshot_dm_arc(sm: Any, engaged: bool, started_frame: int = 0) -> dict[str,
     return {
       "visible": True,
       "prob": prob,
+      "awareness_percent": awareness_percent,
       "pose": pose,
       "engaged": engaged,
       "rhd": is_rhd,
