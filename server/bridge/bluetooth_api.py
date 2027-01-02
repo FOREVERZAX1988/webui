@@ -97,30 +97,35 @@ async def _service_running() -> bool:
     return False
 
 
-RADIO_PARAM_PATH = '/data/params/d/BluetoothEnabled'
+# This fork shares the single WCN3990 adapter with the always-on Carrot HID
+# remote. `BluetoothEnabled` is the image radio lease held at 1 from boot;
+# `BluetoothAllowed` is the phone-connection master switch exposed by native
+# SP/settings/bluetooth.py. Never write BluetoothEnabled from WebUI: tearing
+# down bluetooth-radio makes upstream bluetooth_manager re-assert the lease
+# (AgnosRadio.ensure), so the switch bounces back and the HID remote drops.
+ALLOWED_PARAM_PATH = '/data/params/d/BluetoothAllowed'
 
 
 def _set_radio_param(enabled: bool) -> None:
-  """Write upstream sunnypilot's BluetoothEnabled param, the image radio lease."""
+  """Write the fork's phone Bluetooth master switch (BluetoothAllowed)."""
   try:
     from openpilot.common.params import Params
-    Params().put_bool('BluetoothEnabled', enabled, block=True)
+    Params().put_bool('BluetoothAllowed', enabled, block=True)
     return
   except Exception:
     pass
-  # Fallback when libparams cannot be loaded (dev checkout): the image's
-  # bluetooth-param-watcher watches this file directly.
+  # Fallback when libparams cannot be loaded (dev checkout).
   try:
-    with open(RADIO_PARAM_PATH, 'w') as f:
+    with open(ALLOWED_PARAM_PATH, 'w') as f:
       f.write('1' if enabled else '0')
   except OSError as exc:
-    raise ValueError(f'could not write {RADIO_PARAM_PATH}: {exc}') from None
+    raise ValueError(f'could not write {ALLOWED_PARAM_PATH}: {exc}') from None
 
 
 async def _radio_enabled() -> bool:
-  """The image radio follows sunnypilot's BluetoothEnabled param (1 = attached/on)."""
+  """Phone Bluetooth enabled state as exposed by the native settings page."""
   try:
-    with open(RADIO_PARAM_PATH, 'rb') as f:
+    with open(ALLOWED_PARAM_PATH, 'rb') as f:
       return f.read().strip() == b'1'
   except OSError:
     return False
@@ -303,15 +308,13 @@ async def api_bluetooth_mutate(request: web.Request) -> web.Response:
         if type(body.get('enabled')) is not bool:
           raise ValueError('enabled must be boolean')
         await client.close()
-        # Write the param before touching the service: the image's
-        # bluetooth-param-watcher reconciles bluetooth-radio from this file and
-        # would otherwise race a bare sv down/up. bluetoothd and bluealsa stay
-        # up (upstream AGNOS keeps both enabled; only the radio detaches).
+        # Toggle phone access via BluetoothAllowed, matching native SP settings.
+        # The shared radio remains attached for the Carrot HID remote.
         _set_radio_param(body['enabled'])
         commands = (
           [['sudo', '-n', 'sv', 'up', 'bluetooth-radio']]
           if body['enabled']
-          else [['sudo', '-n', 'sv', '-w', '10', 'down', 'bluetooth-radio']]
+          else []
         )
         for command in commands:
           proc = await asyncio.create_subprocess_exec(

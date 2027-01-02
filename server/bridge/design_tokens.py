@@ -7,8 +7,8 @@ DESIGN = {
   "height": 1080,
   "sidebar_width": 500,
   "onroad_sidebar_width": 300,
-  "panel_margin": 50,
-  "close_btn_size": 160,
+  "panel_margin": 40,
+  "close_btn_size": 200,
   "close_icon_size": 70,
   "nav_btn_height": 110,
   "nav_icon_size": 70,
@@ -18,7 +18,7 @@ DESIGN = {
   "border_size": 30,
   "border_roundness": 0.12,
   "panel_radius": 30,
-  "list_font_size": 40,
+  "list_font_size": 50,
   "nav_font_size": 55,
   "hud_speed_size": 176,
   "hud_unit_size": 66,
@@ -56,10 +56,10 @@ COLORS = {
 
 PANEL_ICONS: dict[str, str] = {
   "device": "sunnypilot/selfdrive/assets/offroad/icon_home.png",
-  "imu_calibration": "sunnypilot/selfdrive/assets/offroad/icon_lateral.png",
+  "imu_calibration": "icons/shell.png",
   "network": "icons/network.png",
-  "bluetooth": "icons/bluetooth.svg",
-  "sunnylink": "icons/wifi_strength_full.png",
+  "bluetooth": "sunnypilot/selfdrive/assets/offroad/icon_bluetooth.png",
+  "sunnylink": "sunnypilot/selfdrive/assets/offroad/icon_cloud.png",
   "toggles": "sunnypilot/selfdrive/assets/offroad/icon_toggle.png",
   "software": "sunnypilot/selfdrive/assets/offroad/icon_software.png",
   "models": "sunnypilot/selfdrive/assets/offroad/icon_models.png",
@@ -69,7 +69,7 @@ PANEL_ICONS: dict[str, str] = {
   "carrot": "sunnypilot/selfdrive/assets/offroad/icon_map.png",
   "visuals": "sunnypilot/selfdrive/assets/offroad/icon_visuals.png",
   "display": "sunnypilot/selfdrive/assets/offroad/icon_display.png",
-  "storage": "selfdrive/assets/icons/metric.png",
+  "storage": "sunnypilot/selfdrive/assets/offroad/icon_models.png",
   "osm": "sunnypilot/selfdrive/assets/offroad/icon_map.png",
   "trips": "sunnypilot/selfdrive/assets/offroad/icon_trips.png",
   "vehicle": "sunnypilot/selfdrive/assets/offroad/icon_vehicle.png",
@@ -86,5 +86,48 @@ FONT_FILES = {
   "audiowide": "selfdrive/assets/fonts/Audiowide-Regular.ttf",
 }
 
+# Native per-row button_width overrides (px at 2160x1080). SP's default is 300
+# (styles.py:31 BUTTON_ACTION_WIDTH); stock list_view uses 250 (BUTTON_WIDTH).
+# Keyed by widget param for multiple_button rows and by subpanel target for
+# simple_button_item_sp rows, so panels.js can set --opui-segment-btn-w /
+# button width inline without touching opui.css.
+BUTTON_WIDTH_OVERRIDES: dict[str, int] = {
+  # cruise_sub_layouts/speed_limit_settings.py:103,119,136
+  "SpeedLimitMode": 380,
+  "SpeedLimitOffsetType": 280,
+  "SpeedLimitConfirmOnChange": 280,
+  # cruise_sub_layouts/speed_limit_policy.py:43
+  "SpeedLimitPolicy": 250,
+  # alpha_longitudinal_toggles.py:67
+  "MazdaRadarMode": 500,
+  # cruise_zp.py:35, device.py:89, visuals.py:165
+  "CurveSpeedProfile": 280,
+  "DeviceBootMode": 364,
+  "DevUIInfo": 350,
+  # steering_sub_layouts/mads_settings.py:64, lane_change_settings.py:79,89
+  "MadsSteeringMode": 350,
+  "RoadEdgeLaneChangeEnabled": 280,
+  "LaneChangeSmoothing": 280,
+  # simple_button_item_sp widths (steering.py:56,61,90; cruise.py:122,128;
+  # speed_limit_settings.py:108,141)
+  "steering__mads": 800,
+  "steering__lane_change": 800,
+  "steering__torque": 850,
+  "cruise__sla": 800,
+  "cruise__longitudinal_mpc_tuning": 800,
+  "cruise__sla__policy": 720,
+  "cruise__sla__tiered": 720,
+}
+
+SIMPLE_BUTTON = {
+  # native SimpleButtonActionSP (sunnypilot/widgets/list_view.py:65-70) +
+  # Button default (widgets/button.py:28) + styles.py:35-36
+  "width": 800,
+  "height": 150,
+  "border_radius": 20,
+  "font_size": 60,
+}
+
 def tokens_payload() -> dict:
-  return {"design": DESIGN, "colors": COLORS, "panel_icons": PANEL_ICONS, "fonts": FONT_FILES}
+  return {"design": DESIGN, "colors": COLORS, "panel_icons": PANEL_ICONS, "fonts": FONT_FILES,
+          "button_widths": BUTTON_WIDTH_OVERRIDES, "simple_button": SIMPLE_BUTTON}

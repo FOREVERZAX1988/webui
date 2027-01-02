@@ -1,4 +1,15 @@
-/** sunnypilot onroad HUD extensions (speed limit, road name, blinkers, DM arc, rocket fuel, SCC). */
+/** sunnypilot onroad HUD extensions — 1:1 with selfdrive/ui/sunnypilot/onroad/.
+ *
+ * Native alignment (2160x1080, content rect = (30,30,2100,1020), all CSS
+ * positions below are relative to #hud whose origin is (30,30)):
+ *   - sunnypilot/onroad/driver_state.py:19-39 + mici/onroad/driver_state.py
+ *     dmoji 120x120 at local (30, 870) LHD / (1950, 870) RHD.
+ *   - onroad/driver_preview.py + dm_preview.py:48-53 pearl eyes 210x175 at
+ *     local (20, 830), gated by (enabled or always_on_dm) and no alert.
+ *   - sunnypilot/onroad/speed_limit.py:231-380 Vienna/MUTCD sign at
+ *     local (284, 39), 200x216 (172 wide imperial).
+ *   - sunnypilot/onroad/road_name.py:44-67 top-centre pill at y=-4, 60 high.
+ */
 
 import { tr } from "./i18n.js?v=3";
 import { AlertFadeAnimator } from "./fade_anim.js";
@@ -6,10 +17,28 @@ import { drawPearlEyes, hidePearlEyes } from "./dm_pearl_eyes.js";
 
 const TURN_IMG = "/api/opui/assets/icons_mici/onroad/turn_signal_left.png";
 const BSM_IMG = "/api/opui/assets/icons_mici/onroad/blind_spot_left.png";
-const DM_FACE_IMG = "/api/opui/assets/icons/driver_face.png";
+const DM_ASSET_BASE = "/api/opui/assets/selfdrive/assets/icons_mici/onroad/driver_monitoring/";
 const ARROW_UP = "/api/opui/assets/sunnypilot/selfdrive/assets/img_plus_arrow_up.png";
 const ARROW_DOWN = "/api/opui/assets/sunnypilot/selfdrive/assets/img_minus_arrow_down.png";
-const ARC_LEN = 133;
+
+// Native mici/onroad/driver_state.py:17-18, 46-47, 115-135.
+const DM_CONE_ORANGE = [255, 115, 0];
+const DM_CONE_GREEN = [0, 255, 64];
+const DM_SIZE = 120;
+const DM_ICON_SIZE = Math.round(52 / 60 * DM_SIZE);  // 104
+const DM_FADE_RC = 0.1;
+const NATURAL_YAW = 0.075;  // DRIVER_MONITOR_SETTINGS._YAW_NATURAL_OFFSET
+const AWARENESS_UNFULL_PERCENT = 95;
+
+const dmojiImages = {};
+let dmojiCanvas = null;
+let dmojiCtx = null;
+let dmojiFade = 0;
+let dmojiGreen = 1;
+let dmojiWarning = 0;
+let dmojiRotation = 0;
+let dmojiLastTs = 0;
+const coneTintCache = new Map();
 
 const TURN_BLINK_PERIOD = 1 / (80 / 60);
 const TURN_FILTER_RC = 0.3;
@@ -32,6 +61,149 @@ const roadMarquee = {
   animId: 0,
 };
 
+function loadImage(name) {
+  if (dmojiImages[name]) return dmojiImages[name];
+  const img = new Image();
+  img.src = DM_ASSET_BASE + name;
+  dmojiImages[name] = img;
+  return img;
+}
+
+function ensureDmojiCanvas() {
+  if (dmojiCanvas) return dmojiCtx ? dmojiCanvas : null;
+  const wrap = document.getElementById("dm-arc-wrap");
+  if (!wrap) return null;
+  dmojiCanvas = wrap.querySelector("#dm-dmoji-canvas");
+  if (!dmojiCanvas) {
+    dmojiCanvas = document.createElement("canvas");
+    dmojiCanvas.id = "dm-dmoji-canvas";
+    dmojiCanvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;";
+    wrap.appendChild(dmojiCanvas);
+  }
+  dmojiCtx = dmojiCanvas.getContext("2d");
+  return dmojiCtx ? dmojiCanvas : null;
+}
+
+function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+/** Pre-tint the monochrome dm_cone.png with the native orange->green lerp. */
+function tintedCone(greenAmount) {
+  const step = clamp(Math.round(greenAmount * 20), 0, 20);
+  if (coneTintCache.has(step)) return coneTintCache.get(step);
+  const src = loadImage("dm_cone.png");
+  if (!src.complete || !src.naturalWidth) return null;
+  const c = document.createElement("canvas");
+  c.width = DM_ICON_SIZE;
+  c.height = DM_ICON_SIZE;
+  const ctx = c.getContext("2d");
+  if (!ctx) return null;
+  ctx.drawImage(src, 0, 0, DM_ICON_SIZE, DM_ICON_SIZE);
+  const k = step / 20;
+  const color = `rgb(${Math.round(lerp(DM_CONE_ORANGE[0], DM_CONE_GREEN[0], k))},`
+    + `${Math.round(lerp(DM_CONE_ORANGE[1], DM_CONE_GREEN[1], k))},`
+    + `${Math.round(lerp(DM_CONE_ORANGE[2], DM_CONE_GREEN[2], k))})`;
+  ctx.globalCompositeOperation = "source-in";
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, DM_ICON_SIZE, DM_ICON_SIZE);
+  coneTintCache.set(step, c);
+  return c;
+}
+
+function resetDmoji() {
+  dmojiFade = 0;
+  dmojiGreen = 1;
+  dmojiWarning = 0;
+  dmojiRotation = 0;
+}
+
+/** Native DriverStateRendererSP.render + mici/onroad/driver_state.py._render. */
+function renderDmoji(st, dm, hideDm) {
+  const wrap = document.getElementById("dm-arc-wrap");
+  if (!wrap) return;
+  const show = !!st?.started && !!dm?.visible
+    && (st.ui_status !== "disengaged" || !!st.always_on_dm)
+    && !hideDm;
+  if (!show) {
+    wrap.hidden = true;
+    wrap.classList.remove("is-dmoji", "is-clickable");
+    resetDmoji();
+    return;
+  }
+  const canvas = ensureDmojiCanvas();
+  if (!canvas || !dmojiCtx) return;
+
+  wrap.hidden = false;
+  wrap.classList.add("is-dmoji", "is-clickable");
+  wrap.classList.toggle("opui-dm-wrap--rhd", !!st.is_rhd || !!dm.rhd);
+  wrap.classList.toggle("opui-dm-wrap--dev-bottom", Number(st.developer_ui) === 1 || Number(st.developer_ui) === 3);
+  wrap.classList.toggle("is-dm-active", !!dm.active);
+
+  const now = performance.now() / 1000;
+  const dt = dmojiLastTs ? Math.min(0.1, now - dmojiLastTs) : 0;
+  dmojiLastTs = now;
+  const alpha = 1 - Math.exp(-dt / DM_FADE_RC);
+
+  const active = !!dm.active;
+  const fadeTarget = active ? 1.0 : 0.35;
+  dmojiFade += (fadeTarget - dmojiFade) * alpha;
+  // Native mici/onroad/driver_state.py:26,144: awarenessPercent < 95 turns the cone orange.
+  const awareness = st.awareness_percent ?? st.dm_state?.awarenessPercent;
+  const awarenessUnfull = awareness != null ? Number(awareness) < 95 : !!st.dm_state?.isDistracted;
+  const warningTarget = awarenessUnfull ? 1 : 0;
+  dmojiWarning += (warningTarget - dmojiWarning) * alpha;
+  const greenTarget = awarenessUnfull ? 0 : 1;
+  dmojiGreen += (greenTarget - dmojiGreen) * alpha;
+
+  // Native _update_state: rotation = degrees(atan2(pitch*2, yaw)), wrapped +/-180.
+  const pose = dm.pose || [0, 0, 0];
+  const pitch = (Number(pose[0]) || 0) + Math.PI / 18;  // +10 deg bias
+  const yaw = ((Number(pose[1]) || 0) - NATURAL_YAW) * ((st.is_rhd || dm.rhd) ? 1 : -1);
+  const rotDeg = Math.atan2(pitch * 2, yaw) * 180 / Math.PI;
+  let diff = rotDeg - dmojiRotation;
+  diff = ((diff + 180) % 360 + 360) % 360 - 180;
+  dmojiRotation += diff * alpha;
+
+  const dpr = window.devicePixelRatio || 1;
+  const px = Math.round(DM_SIZE * dpr);
+  if (canvas.width !== px || canvas.height !== px) {
+    canvas.width = px;
+    canvas.height = px;
+  }
+  const ctx = dmojiCtx;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, DM_SIZE, DM_SIZE);
+
+  const bg = loadImage("dm_background.png");
+  if (bg.complete && bg.naturalWidth) {
+    ctx.globalAlpha = dmojiFade;
+    ctx.drawImage(bg, 0, 0, DM_SIZE, DM_SIZE);
+  }
+  const person = loadImage("dm_person.png");
+  if (person.complete && person.naturalWidth) {
+    const p = (DM_SIZE - DM_ICON_SIZE) / 2;
+    ctx.globalAlpha = 0.9 * dmojiFade;
+    ctx.drawImage(person, p, p, DM_ICON_SIZE, DM_ICON_SIZE);
+  }
+  if (active) {
+    const cone = tintedCone(dmojiGreen);
+    if (cone) {
+      ctx.save();
+      ctx.translate(DM_SIZE / 2, DM_SIZE / 2);
+      ctx.rotate((dmojiRotation - 90) * Math.PI / 180);
+      ctx.globalAlpha = dmojiFade;
+      ctx.drawImage(cone, -DM_ICON_SIZE / 2, -DM_ICON_SIZE / 2, DM_ICON_SIZE, DM_ICON_SIZE);
+      ctx.restore();
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
 export function updateSpHud(st) {
   const hud = document.getElementById("hud");
   if (!hud) return;
@@ -51,16 +223,21 @@ export function updateSpHud(st) {
   updateRocketFuel(st);
   updateTurnSignals(st, sp);
 
-  const roadName = st.road_name_toggle ? sp.road_name : "";
-  updateRoadName(roadName);
+  // Native road_name.py:45 prefers carrotManSP.szPosRoadName (already merged
+  // into st.sp_hud.road_name by state_api.py) and gates on road_name_toggle.
+  updateRoadName(st.road_name_toggle ? sp.road_name : "");
+
   const pearlEyes = !!st.pearl_eyes || !!(st.driver_face && st.driver_face.pearl_eyes);
   if (pearlEyes) {
-    // Pearl eyes mode: canvas-rendered cartoon eyes, hide stock DM arc face
-    drawDmArc(st.dm_arc, hideDm, Number(st.developer_ui) || 0, true);
-    drawPearlEyes(st.dm_state, st.driver_state, st.engaged, hideDm);
+    // Native augmented_road_view.py:120-126: pearl eyes replace the dmoji
+    // entirely, gated by (enabled or always_on_dm) and no alert.
+    const wrap = document.getElementById("dm-arc-wrap");
+    if (wrap) wrap.hidden = true;
+    drawPearlEyes(st.dm_state, st.driver_state,
+      st.engaged || st.ui_status === "engaged", hideDm);
   } else {
     hidePearlEyes();
-    drawDmArc(st.dm_arc, hideDm, Number(st.developer_ui) || 0, false);
+    renderDmoji(st, st.dm_arc, hideDm);
   }
 }
 
@@ -79,6 +256,8 @@ function stopRoadMarquee() {
   }
 }
 
+/** Native road_name.py:44-67: centred pill, y=-4, height 60, font 46,
+ * padding 40, truncated with "..." instead of scrolling. */
 function updateRoadName(text) {
   const wrap = document.getElementById("hud-road-name");
   const label = wrap?.querySelector(".opui-hud-road__text");
@@ -86,61 +265,31 @@ function updateRoadName(text) {
 
   if (!text) {
     wrap.hidden = true;
-    wrap.classList.remove("is-marquee");
     label.textContent = "";
-    label.style.transform = "";
     stopRoadMarquee();
     return;
   }
 
   wrap.hidden = false;
   const hud = document.getElementById("hud");
-  const availW = Math.max(400, (hud?.clientWidth || 2160) - 40);
+  const availW = (hud?.clientWidth || 2100) - 40;
   const padding = 40;
   const fontSize = 46;
-  const maxBox = Math.max(200, Math.min(measureRoadText(text, fontSize) + padding, availW * 0.7));
-  const fullW = measureRoadText(text, fontSize);
-
-  wrap.style.maxWidth = `${Math.round(maxBox)}px`;
-  label.textContent = text;
+  const boxW = Math.max(200, Math.min(measureRoadText(text, fontSize) + padding, availW));
+  wrap.style.width = `${Math.round(boxW)}px`;
+  wrap.style.maxWidth = `${Math.round(boxW)}px`;
   label.style.fontSize = `${fontSize}px`;
 
-  if (fullW + padding > maxBox) {
-    wrap.classList.add("is-marquee");
-    roadMarquee.overflow = fullW - (maxBox - padding);
-    if (!roadMarquee.animId) {
-      let last = performance.now();
-      const tick = (now) => {
-        if (wrap.hidden || !wrap.classList.contains("is-marquee")) {
-          roadMarquee.animId = 0;
-          return;
-        }
-        const dt = Math.min(0.05, (now - last) / 1000);
-        last = now;
-        if (roadMarquee.pause > 0) {
-          roadMarquee.pause -= dt;
-        } else {
-          roadMarquee.offset += roadMarquee.direction * roadMarquee.speed * dt;
-          if (roadMarquee.offset >= roadMarquee.overflow) {
-            roadMarquee.offset = roadMarquee.overflow;
-            roadMarquee.direction = -1;
-            roadMarquee.pause = 1.2;
-          } else if (roadMarquee.offset <= 0) {
-            roadMarquee.offset = 0;
-            roadMarquee.direction = 1;
-            roadMarquee.pause = 1.2;
-          }
-        }
-        label.style.transform = `translateX(${-roadMarquee.offset}px)`;
-        roadMarquee.animId = requestAnimationFrame(tick);
-      };
-      roadMarquee.animId = requestAnimationFrame(tick);
+  const maxTextW = boxW - 20;
+  let shown = String(text);
+  if (measureRoadText(shown, fontSize) > maxTextW) {
+    while (shown.length > 3 && measureRoadText(shown + "...", fontSize) > maxTextW) {
+      shown = shown.slice(0, -1);
     }
-  } else {
-    wrap.classList.remove("is-marquee");
-    label.style.transform = "";
-    stopRoadMarquee();
+    shown += "...";
   }
+  if (label.textContent !== shown) label.textContent = shown;
+  stopRoadMarquee();
 }
 
 function stopTurnAnimLoop() {
@@ -231,12 +380,15 @@ function updateTurnSide(id, bsm, blinker, flip = false) {
   el.style.transform = baseTransform;
 }
 
+/** Native sunnypilot/onroad/speed_limit.py:231-380. */
 function updateSpeedLimit(sp, st) {
   const slaWrap = document.getElementById("hud-speed-limit-wrap");
   if (!slaWrap) return;
 
   if (Number(st.speed_limit_mode) === 0) {
     slaWrap.hidden = true;
+    hideEl("hud-speed-limit-ahead");
+    hideEl("hud-speed-limit-arrow");
     return;
   }
 
@@ -245,17 +397,17 @@ function updateSpeedLimit(sp, st) {
   slaWrap.classList.toggle("opui-hud-sla--mutcd", isMutcd);
   if (isMutcd) {
     const w = slaWrap.offsetWidth || 200;
-    const h = slaWrap.offsetHeight || 204;
-    slaWrap.style.borderRadius = `${Math.round(Math.min(w, h) * 0.35)}px`;
+    const h = slaWrap.offsetHeight || 216;
+    // Native roundness=0.35 -> radius = 0.35 * min(w, h) / 2.
+    slaWrap.style.borderRadius = `${Math.round(Math.min(w, h) * 0.35 / 2)}px`;
   } else {
     slaWrap.style.borderRadius = "";
   }
 
   const mutcdLabels = slaWrap.querySelector(".opui-hud-sla-mutcd-labels");
   if (mutcdLabels) {
-    const showMutcd = st.is_metric === false;
-    mutcdLabels.hidden = !showMutcd;
-    if (showMutcd) {
+    mutcdLabels.hidden = !isMutcd;
+    if (isMutcd) {
       const speedLbl = mutcdLabels.querySelector(".opui-hud-sla-mutcd-speed");
       const limitLbl = mutcdLabels.querySelector(".opui-hud-sla-mutcd-limit");
       if (speedLbl) speedLbl.textContent = tr("SPEED");
@@ -323,6 +475,7 @@ function updateSpeedLimit(sp, st) {
     }
   }
 
+  // Native _draw_ahead_info: only when the active resolver source is map.
   let ahead = document.getElementById("hud-speed-limit-ahead");
   if (!ahead && slaWrap.parentElement) {
     ahead = document.createElement("div");
@@ -332,18 +485,19 @@ function updateSpeedLimit(sp, st) {
     slaWrap.parentElement.appendChild(ahead);
   }
   if (ahead) {
-    const sourceIsMap = sp.speed_limit_source === "map";
+    const sourceIsMap = ["map", "Map Data"].includes(String(sp.speed_limit_source || ""));
     const currentLimit = sp.speed_limit_resolver ?? limitVal;
+    const aheadVal = Math.round(Number(sp.speed_limit_ahead) || 0);
     const showAhead = sourceIsMap
-      && sp.speed_limit_ahead_valid
-      && sp.speed_limit_ahead != null
+      && !!sp.speed_limit_ahead_valid
+      && aheadVal > 0
       && currentLimit != null
-      && Math.round(sp.speed_limit_ahead) !== Math.round(currentLimit);
+      && aheadVal !== Math.round(currentLimit);
     if (showAhead) {
       ahead.hidden = false;
       const dist = formatAheadDist(sp.speed_limit_ahead_dist, st.is_metric !== false);
       ahead.innerHTML = `<span class="opui-hud-sla-ahead__label">${tr("AHEAD")}</span>`
-        + `<span class="opui-hud-sla-ahead__val">${Math.round(sp.speed_limit_ahead)}</span>`
+        + `<span class="opui-hud-sla-ahead__val">${aheadVal}</span>`
         + `<span class="opui-hud-sla-ahead__dist">${dist}</span>`;
     } else {
       ahead.hidden = true;
@@ -362,7 +516,7 @@ function formatAheadDist(d, metric) {
   const dFt = dist * 3.28084;
   if (dFt < 100) return tr("Near");
   if (dFt >= 900) return `${(dist * 0.000621371).toFixed(1)} ${tr("mi")}`;
-  const rounded = dFt < 200 ? Math.round(dFt / 10) * 10 : Math.round(dFt / 100) * 100;
+  const rounded = dFt < 500 ? Math.round(dFt / 50) * 50 : Math.round(dFt / 100) * 100;
   return `${rounded} ${tr("ft")}`;
 }
 
@@ -402,14 +556,14 @@ function clearSpHud() {
   stopRoadMarquee();
   turnBlink.left.active = false;
   turnBlink.right.active = false;
-  dmFadeFiltered = 0;
-  dmFadeTs = 0;
+  resetDmoji();
   ["hud-speed-limit-wrap", "hud-blinker-l", "hud-blinker-r", "hud-bsl", "hud-bsr",
     "hud-rocket", "hud-road-name", "hud-scc-v", "hud-scc-m", "dm-arc-wrap"].forEach((id) => {
     hideEl(id);
   });
   hideEl("hud-speed-limit-ahead");
   hideEl("hud-speed-limit-arrow");
+  hidePearlEyes();
 }
 
 function hideEl(id) {
@@ -443,122 +597,8 @@ function updateSccTags(sp) {
   }
 }
 
-function setText(id, text) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  if (!text) {
-    el.hidden = true;
-    return;
-  }
-  el.hidden = false;
-  el.textContent = text;
-}
-
-let dmFadeFiltered = 0;
-let dmFadeTs = 0;
-
-function smoothSplinePath(points, closed = false) {
-  if (!points?.length) return "";
-  if (points.length < 3) {
-    return `M ${points[0][0]},${points[0][1]} L ${points[points.length - 1][0]},${points[points.length - 1][1]}`;
-  }
-  const pts = closed ? [...points, points[0], points[1]] : points;
-  let d = `M ${pts[0][0]},${pts[0][1]}`;
-  for (let i = 0; i < pts.length - 2; i++) {
-    const p0 = pts[Math.max(0, i - 1)];
-    const p1 = pts[i];
-    const p2 = pts[i + 1];
-    const p3 = pts[Math.min(pts.length - 1, i + 2)];
-    const cp1x = p1[0] + (p2[0] - p0[0]) / 6;
-    const cp1y = p1[1] + (p2[1] - p0[1]) / 6;
-    const cp2x = p2[0] - (p3[0] - p1[0]) / 6;
-    const cp2y = p2[1] - (p3[1] - p1[1]) / 6;
-    d += ` C ${cp1x},${cp1y} ${cp2x},${cp2y} ${p2[0]},${p2[1]}`;
-  }
-  return d;
-}
-
 const slaArrowFade = new AlertFadeAnimator({ durationOn: 0.75, rc: 0.05 });
 const sccVisionFade = new AlertFadeAnimator();
 const sccMapFade = new AlertFadeAnimator();
 let sccVisionActive = false;
 let sccMapActive = false;
-
-function drawDmArc(dm, hideDm, devUi, pearlEyes) {
-  const wrap = document.getElementById("dm-arc-wrap");
-  const svg = document.getElementById("dm-arc");
-  if (!wrap || !svg) return;
-  if (!dm?.visible || hideDm) {
-    wrap.hidden = true;
-    wrap.classList.remove("is-clickable");
-    dmFadeFiltered = hideDm ? 1 : 0;
-    hidePearlEyes();
-    return;
-  }
-  wrap.hidden = false;
-  wrap.classList.add("is-clickable");
-  wrap.classList.toggle("opui-dm-wrap--rhd", !!dm.rhd);
-  wrap.classList.toggle("opui-dm-wrap--dev-bottom", devUi === 1 || devUi === 3);
-  wrap.classList.toggle("is-dm-active", !!dm.active);
-
-  const fadeTarget = hideDm ? 1 : (Number(dm.fade) || 0);
-  if (fadeTarget > dmFadeFiltered) {
-    dmFadeFiltered = Math.min(fadeTarget, dmFadeFiltered + 0.2);
-  } else if (fadeTarget < dmFadeFiltered) {
-    dmFadeFiltered = Math.max(fadeTarget, dmFadeFiltered - 0.2);
-  }
-  const fadeMul = 1 - dmFadeFiltered;
-  const arcAlpha = (dm.active ? 0.4 : 0.15) * fadeMul;
-  const faceAlpha = (dm.active ? 0.65 : 0.2) * fadeMul;
-
-  const faceLine = svg.querySelector(".dm-arc-face");
-  const faceImg = wrap.querySelector(".opui-dm-face");
-  const outline = dm.face_outline || [];
-
-  // Pearl eyes mode: hide face outline and face image (canvas handles rendering)
-  if (pearlEyes) {
-    if (faceImg) faceImg.hidden = true;
-    if (faceLine) {
-      faceLine.setAttribute("d", "");
-      faceLine.hidden = true;
-    }
-  } else {
-    // Stock mode: show face outline and face image
-    if (faceImg) {
-      faceImg.hidden = false;
-      faceImg.style.opacity = String(faceAlpha);
-    }
-    if (faceLine) {
-      if (outline.length >= 2) {
-        faceLine.setAttribute("d", smoothSplinePath(outline, true));
-        faceLine.hidden = false;
-        faceLine.setAttribute("stroke-opacity", String(faceAlpha));
-      } else {
-        faceLine.setAttribute("d", "");
-        faceLine.hidden = true;
-      }
-    }
-  }
-
-  const hArc = svg.querySelector(".dm-arc-h");
-  const vArc = svg.querySelector(".dm-arc-v");
-  const engagedColor = dm.engaged ? "#1af242" : "#8b8b8b";
-
-  function applyArcPath(el, arc) {
-    if (!el) return;
-    const pts = arc?.points;
-    if (!pts?.length) {
-      el.setAttribute("d", "");
-      el.hidden = true;
-      return;
-    }
-    el.hidden = false;
-    el.setAttribute("d", smoothSplinePath(pts, false));
-    el.setAttribute("stroke", engagedColor);
-    el.setAttribute("stroke-width", String(arc.thickness ?? 6.7));
-    el.setAttribute("stroke-opacity", String(arcAlpha));
-  }
-
-  applyArcPath(hArc, dm.h_arc);
-  applyArcPath(vArc, dm.v_arc);
-}

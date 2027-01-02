@@ -216,8 +216,10 @@ def _egpu_state(ds, started: bool, sm=None) -> dict[str, Any] | None:
     from openpilot.common.params import Params
     p = Params()
     chestnut_present = bool(ds.chestnutPresent) if hasattr(ds, "chestnutPresent") else False
+    # Mirror sunnypilot/layouts/sidebar.py:_get_home_icon ChestnutState names so
+    # the WebUI sidebar uses the same chestnut icons, opacity and pulse.
     if not chestnut_present:
-      return None
+      return {"state": "disconnected"}
     usbgpu_compiled = False
     try:
       from openpilot.selfdrive.modeld.helpers import usbgpu_compiled as _usbgpu_compiled
@@ -250,10 +252,156 @@ def _egpu_state(ds, started: bool, sm=None) -> dict[str, Any] | None:
     if big_model_selected and big_model_failed:
       return {"state": "failed"}
     if big_model_selected:
-      return {"state": "green"}
-    return {"state": "gray"}
+      if started and usbgpu_active is None:
+        return {"state": "waiting"}
+      return {"state": "active" if started else "ready"}
+    return {"state": "uncompiled"}
   except Exception:
     return None
+
+
+def _dev_sidebar_accents(sm: Any, p: Any) -> list[str]:
+  """Mirror native developer_sidebar.py:39-42,115-155,199-207,318-340 accent bars.
+
+  Returns 1-based accent colors: white for unlocked metrics, and
+  green (locked) / blue (live auto-tune) / red (FLM override) for metrics 3..7.
+  """
+  colors = ["#ffffff"] * 18
+
+  def pb(key: str, default: bool) -> bool:
+    try:
+      return bool(p.get_bool(key))
+    except Exception:
+      return default
+
+  def pf(key: str) -> float:
+    try:
+      return float(p.get_float(key))
+    except Exception:
+      try:
+        return float(p.get(key, encoding="utf-8") or 0.0)
+      except Exception:
+        return 0.0
+
+  force_auto_tune_off = pb("ForceAutoTuneOff", False)
+  force_auto_tune = pb("ForceAutoTune", False)
+  flm_trial_applied = pb("FLMTrialApplied", False)
+
+  flm_keys: set[str] = set()
+  if flm_trial_applied:
+    try:
+      import json
+      raw = p.get("FLMTrialBaseline", encoding="utf-8") or "{}"
+      snapshot = raw if isinstance(raw, dict) else json.loads(raw)
+      applied = snapshot.get("appliedGenericParams", {}) if isinstance(snapshot, dict) else {}
+      flm_keys = set(applied.keys()) if isinstance(applied, dict) else set()
+    except Exception:
+      flm_keys = set()
+
+  def flm_changed(*keys: str) -> bool:
+    return flm_trial_applied and any(k in flm_keys for k in keys)
+
+  def setting_changed(key: str) -> bool:
+    return abs(pf(key) - pf(key + "Stock")) > 1e-6
+
+  try:
+    live_delay = sm["lateralDelay"] if sm.valid.get("lateralDelay") else None
+  except Exception:
+    live_delay = None
+  try:
+    live_parameters = sm["vehicleParameters"] if sm.valid.get("vehicleParameters") else None
+  except Exception:
+    live_parameters = None
+  try:
+    live_torque_parameters = sm["lateralTorqueParameters"] if sm.valid.get("lateralTorqueParameters") else None
+  except Exception:
+    live_torque_parameters = None
+
+  use_params = bool(getattr(live_torque_parameters, "useParams", False)) if live_torque_parameters is not None else False
+  using_live_torque = live_torque_parameters is not None and not force_auto_tune_off and (use_params or force_auto_tune)
+  use_auto_steer_delay = pb("UseAutoSteerDelay", True)
+  use_custom_friction = force_auto_tune_off or (setting_changed("SteerFriction") and not force_auto_tune)
+  use_custom_lat_factor = force_auto_tune_off or (setting_changed("SteerLatAccel") and not force_auto_tune)
+  use_custom_steer_ratio = force_auto_tune_off or (setting_changed("SteerRatio") and not force_auto_tune)
+  force_auto_tune_flm = flm_changed("ForceAutoTune", "ForceAutoTuneOff")
+
+  def tuning_color(auto: bool, flm: bool) -> str:
+    return "#ef4444" if flm else ("#3b82f6" if auto else "#22c55e")
+
+  colors[3] = tuning_color(
+    auto=use_auto_steer_delay and live_delay is not None,
+    flm=flm_changed("SteerDelay", "UseAutoSteerDelay"),
+  )
+  colors[4] = tuning_color(
+    auto=using_live_torque and not use_custom_friction,
+    flm=flm_changed("SteerFriction") or (force_auto_tune_flm and (using_live_torque or use_custom_friction)),
+  )
+  colors[5] = tuning_color(
+    auto=using_live_torque and not use_custom_lat_factor,
+    flm=flm_changed("SteerLatAccel") or (force_auto_tune_flm and (using_live_torque or use_custom_lat_factor)),
+  )
+  colors[6] = tuning_color(
+    auto=live_parameters is not None and not use_custom_steer_ratio,
+    flm=flm_changed("SteerRatio") or (force_auto_tune_flm and use_custom_steer_ratio),
+  )
+  colors[7] = tuning_color(
+    auto=live_parameters is not None and not force_auto_tune_off,
+    flm=force_auto_tune_flm and force_auto_tune_off,
+  )
+  return colors
+
+
+def _pstr(p: Any, key: str, default: str) -> str:
+  try:
+    val = p.get(key, encoding="utf-8")
+  except Exception:
+    return default
+  if isinstance(val, bytes):
+    return val.decode("utf-8", errors="replace") or default
+  return str(val) if val else default
+
+
+def _slc_enabled_sources(p: Any, sm: Any) -> list[str] | None:
+  """Native speed_source_drawer.py:393-396 via source_bubble_layout.enabled_source_titles."""
+  try:
+    from openpilot.selfdrive.ui.sunnypilot.onroad.source_bubble_layout import enabled_source_titles
+    vision_enabled = bool(p.get_bool("VisionSpeedLimitEnabled"))
+    dashboard_available = False
+    if sm.valid.get("carStateSP"):
+      dashboard_available = float(getattr(sm["carStateSP"], "speedLimit", 0) or 0) > 0
+    return list(enabled_source_titles(
+      _pstr(p, "SLCPriority1", "Map Data"),
+      _pstr(p, "SLCPriority2", "None"),
+      vision_enabled=vision_enabled,
+      dashboard_available=dashboard_available,
+    ))
+  except Exception:
+    return None
+
+
+def _developer_native_gates() -> dict[str, bool]:
+  """Native developer.py:66,74 visibility gates for EPS Firmware / Radar Race Test."""
+  result = {"is_mazda": False, "radar_race_offered": False}
+  try:
+    from openpilot.selfdrive.ui.sunnypilot.eps_flash_page import is_mazda
+    result["is_mazda"] = bool(is_mazda())
+  except Exception:
+    pass
+  try:
+    from openpilot.selfdrive.ui.sunnypilot import race_probe_page
+    result["radar_race_offered"] = bool(getattr(race_probe_page, "offered", False))
+  except Exception:
+    pass
+  return result
+
+
+def _signal_brake_candidate() -> bool:
+  """Native signal_hud.py:106-119 lead-brake-lamp advisory caption."""
+  try:
+    from openpilot.sunnypilot.carrot.lead_brake_lights import requested, ui_candidate
+    return bool(requested()) and (ui_candidate() or {}).get("state") == "candidate"
+  except Exception:
+    return False
 
 
 def _carrot_lane_blocked(sm: Any) -> tuple[bool, bool]:
@@ -828,6 +976,10 @@ def build_state_from_sm(sm) -> dict[str, Any]:
         "panel_side": carrot_panel_side,
         "panel_opacity": max(0, min(100, carrot_panel_opacity)),
       }
+      # Native road_name.py:30-42 prefers carrotManSP.szPosRoadName when
+      # activeCarrot > 0, otherwise liveMapDataSP.roadName.
+      if sp_hud["carrot_nav"]["active"] > 0 and sp_hud["carrot_nav"]["road_name"]:
+        sp_hud["road_name"] = sp_hud["carrot_nav"]["road_name"]
 
     # navInstructionCarrotSP - the fused stock-navd + 7714 guidance stream.
     #
@@ -1123,6 +1275,14 @@ def build_state_from_sm(sm) -> dict[str, Any]:
       "lat_control_state": str(ctrl.lateralControlState.which()) if hasattr(ctrl, "lateralControlState") and ctrl.lateralControlState else "",
       "curvature": float(ctrl.curvature) if hasattr(ctrl, "curvature") else 0.0,
       "desired_curvature": float(ctrl.desiredCurvature) if hasattr(ctrl, "desiredCurvature") else 0.0,
+      # Native developer_sidebar.py:293-298,361-366 reads these to populate
+      # ACT ACCEL and the jerk/danger metrics instead of showing N/A.
+      "act_accel": float(sm["carControl"].actuators.accel) if sm.valid.get("carControl") and hasattr(sm["carControl"].actuators, "accel") else None,
+      "act_torque": float(sm["carControl"].actuators.torque) if sm.valid.get("carControl") and hasattr(sm["carControl"].actuators, "torque") else None,
+      "danger_factor": float(getattr(sm["longitudinalPlanSP"], "dangerFactor", 0.0)) if sm.valid.get("longitudinalPlanSP") else None,
+      "accel_jerk": float(getattr(sm["longitudinalPlanSP"], "accelerationJerk", 0.0)) if sm.valid.get("longitudinalPlanSP") else None,
+      "danger_jerk": float(getattr(sm["longitudinalPlanSP"], "dangerJerk", 0.0)) if sm.valid.get("longitudinalPlanSP") else None,
+      "speed_jerk": float(getattr(sm["longitudinalPlanSP"], "speedJerk", 0.0)) if sm.valid.get("longitudinalPlanSP") else None,
     },
     "sp_hud": sp_hud,
     "dm_arc": dm_arc,
@@ -1142,6 +1302,21 @@ def build_state_from_sm(sm) -> dict[str, Any]:
     "nav_card": nav_card,
     "conditional_experimental": car_ctx.conditional_experimental,
     "a_ego": float(cs.aEgo) if cs.aEgo == cs.aEgo else 0.0,
+    "gas_pressed": bool(getattr(cs, "gasPressed", False)),
+    "is_rhd": bool((dm_arc or {}).get("rhd")) or bool(
+      sm.valid.get("driverMonitoringState") and getattr(sm["driverMonitoringState"], "isRHD", False)
+    ),
+    "always_on_dm": bool(p.get_bool("AlwaysOnDM")) if p is not None else False,
+    "awareness_percent": (dm_arc or {}).get("awareness_percent"),
+    "confidence_ball_enabled": bool(p.get_bool("ConfidenceBall")) if p is not None else False,
+    "carrot_signal_hud_enabled": bool(p.get_bool("CarrotSignalHudEnabled")) if p is not None else False,
+    "signal_brake_candidate": _signal_brake_candidate(),
+    "nav_lane_guide_enabled": bool(p.get_bool("NavLaneGuideEnabled")) if p is not None else False,
+    "slc_priority1": _pstr(p, "SLCPriority1", "Map Data") if p is not None else "Map Data",
+    "slc_priority2": _pstr(p, "SLCPriority2", "None") if p is not None else "None",
+    "slc_enabled_sources": _slc_enabled_sources(p, sm) if p is not None else None,
+    "dev_sidebar_accents": _dev_sidebar_accents(sm, p) if p is not None else None,
+    **_developer_native_gates(),
     "speed_ms": speed_ms,
     "roll": float(sm["vehicleParameters"].roll) if sm.valid.get("vehicleParameters") else 0.0,
     "max_lateral_accel": float(car_ctx.max_lateral_accel or 3.0),

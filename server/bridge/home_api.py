@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 from typing import Any
@@ -25,6 +26,10 @@ def _format_offroad_alerts() -> list[dict[str, Any]]:
     p = Params()
     alerts: list[dict[str, Any]] = []
     for key, config in sorted(OFFROAD_ALERTS.items(), key=lambda x: x[1].get("severity", 0), reverse=True):
+      # Native widgets/offroad_alerts.py:342-343 skips Offroad_Pairing because the
+      # home screen renders its own pairing card. Keep all other genuine alerts.
+      if key == "Offroad_Pairing":
+        continue
       alert_json = p.get(key)
       if not alert_json:
         continue
@@ -86,6 +91,58 @@ def ensure_home_slow_cache(*, headless: bool = False) -> dict[str, Any]:
   return refresh_home_slow_cache(headless=headless)
 
 
+def _home_model_name() -> str:
+  """Short model name for the home header (native SP/layouts/home.py:76-81).
+
+  Native `SP/ui_state_zp.py:90` sets `ui_state.home_model_name` from
+  `carrying_short_name()` when `HomeShowActiveModel` is enabled. WebUI runs in its
+  own headless process without raylib's `ui_state`, so mirror the active bundle's
+  `internalName` directly from Params (the same short name, e.g. MDMV3); return ""
+  when unavailable or hidden.
+  """
+  try:
+    from openpilot.common.params import Params
+    p = Params()
+    if not p.get_bool("HomeShowActiveModel"):
+      return ""
+  except Exception:
+    return ""
+  try:
+    from openpilot.sunnypilot.models.helpers import get_selected_bundle
+    for source in ("chestnut", "qcom"):
+      bundle = get_selected_bundle(p, source)
+      name = getattr(bundle, "internalName", None) if bundle is not None else None
+      if name:
+        return str(name)
+  except Exception:
+    pass
+  try:
+    for key in ("ModelManager_ActiveBundleChestnut", "ModelManager_ActiveBundle"):
+      bundle = p.get(key)
+      if isinstance(bundle, dict) and bundle.get("internalName"):
+        return str(bundle["internalName"])
+      if isinstance(bundle, str) and bundle:
+        return bundle
+  except Exception:
+    pass
+  return ""
+
+
+def _notification_image() -> str:
+  """Full-width home notification image (native layouts/home.py:211-212)."""
+  try:
+    from openpilot.common.params import Params
+    raw = Params().get("Notifications")
+    if not raw:
+      return ""
+    items = json.loads(raw) if isinstance(raw, str) else raw
+    if isinstance(items, list) and items and isinstance(items[0], dict):
+      return str(items[0].get("image") or "")
+  except Exception:
+    pass
+  return ""
+
+
 def snapshot_home_core(*, started: bool | None = None) -> dict[str, Any]:
   """Fast home snapshot — Params + cached gate only."""
   if os.environ.get("WEBUI_DEV_PC") == "1":
@@ -114,13 +171,18 @@ def snapshot_home_core(*, started: bool | None = None) -> dict[str, Any]:
 
     return {
       "ok": True,
+      "brand": "zoompilot",
+      "home_model_name": _home_model_name(),
+      "notifications_image": _notification_image(),
       "paired": prime_info["paired"],
       "prime": prime_info["prime"],
       "experimental_mode": experimental,
       "version_text": version,
       "update_available": update_available,
       "fetch_available": fetch_available,
-      "update_visible": bool(update_available or fetch_available),
+      # Native widgets/offroad_alerts.py:178-189 UpdateAlert.refresh() only
+      # checks UpdateAvailable; fetch_available stays for headless AGNOS flows.
+      "update_visible": bool(update_available),
       "new_description": slow.get("new_description") or "",
       "new_release_notes": slow.get("new_release_notes") or "",
       "alert_count": len(slow.get("offroad_alerts") or []),
@@ -159,6 +221,9 @@ def _mock_home() -> dict[str, Any]:
   return {
     "ok": True,
     "dev_pc": True,
+    "brand": "zoompilot",
+    "home_model_name": str(SIM.get("home_model_name", "")),
+    "notifications_image": str(SIM.get("notifications_image", "")),
     "paired": paired,
     "prime": paired,
     "experimental_mode": True,

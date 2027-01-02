@@ -25,6 +25,7 @@ import { initScreenSaver, updateScreenSaverState } from "./screensaver.js";
 import { opuiWs } from "./ws.js";
 import { clientToOpui } from "./opui_coords.js";
 import { initBrowserSounds, updateAlertSound } from "./soundd_browser.js";
+import { showHtml } from "./components.js";
 
 export { clientToOpui };
 
@@ -77,6 +78,14 @@ function assetUrl(rel) {
   return `/api/opui/assets/${rel.replace(/^\//, "")}`;
 }
 
+function escapeHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 function applyDesignTokens(tokens) {
   if (!tokens) return;
   const root = document.documentElement;
@@ -87,6 +96,9 @@ function applyDesignTokens(tokens) {
   if (d.sidebar_width) root.style.setProperty("--sidebar-w", `${d.sidebar_width}px`);
   if (d.onroad_sidebar_width) root.style.setProperty("--onroad-sidebar-w", `${d.onroad_sidebar_width}px`);
   if (d.border_size) root.style.setProperty("--border-w", `${d.border_size}px`);
+  if (d.panel_margin != null) root.style.setProperty("--opui-panel-margin", `${d.panel_margin}px`);
+  if (d.close_btn_size != null) root.style.setProperty("--opui-close-btn-size", `${d.close_btn_size}px`);
+  if (d.list_font_size != null) root.style.setProperty("--opui-list-font-size", `${d.list_font_size}px`);
   if (d.border_roundness != null) {
     root.style.setProperty("--border-roundness", String(d.border_roundness));
     root.style.setProperty("--border-r", `calc(min(100cqw, 100cqh) * ${d.border_roundness})`);
@@ -112,7 +124,9 @@ function applyDesignTokens(tokens) {
     .filter(([name]) => !name.toLowerCase().includes("op"))
     .map(([name, path]) => {
       const family = name === "audiowide" ? "Audiowide" : "Inter";
-      const weight = name.includes("Bold") ? 700 : name.includes("Semi") ? 600 : name.includes("Medium") ? 500 : 400;
+      // design_tokens.py FONT_FILES keys are lowercase (bold/semibold/medium/regular)
+      const key = name.toLowerCase();
+      const weight = key.includes("bold") ? 700 : key.includes("semi") ? 600 : key.includes("medium") ? 500 : 400;
       return `
     @font-face {
       font-family: "${family}";
@@ -120,7 +134,23 @@ function applyDesignTokens(tokens) {
       src: url("${assetUrl(path)}") format("${path.endsWith(".otf") ? "opentype" : "truetype"}");
     }`;
     }).join("\n");
-  style.textContent = faces;
+  // Native system/ui/lib/application.py:159-174,1125-1145 uses OpFont-*.otf
+  // (weights mapped from Inter) for zh-CHS/zh-CHT/ja/ko and
+  // NotoSansThai-Regular.ttf for th; register them as CJK/Thai fallbacks so
+  // WebUI text renders with the same glyphs and weights as the big UI.
+  const fallbackFaces = [
+    ["OpFont", 400, "selfdrive/assets/fonts/OpFont-Regular.otf"],
+    ["OpFont", 500, "selfdrive/assets/fonts/OpFont-Medium.otf"],
+    ["OpFont", 600, "selfdrive/assets/fonts/OpFont-SemiBold.otf"],
+    ["OpFont", 700, "selfdrive/assets/fonts/OpFont-Bold.otf"],
+    ["NotoSansThai", 400, "selfdrive/assets/fonts/NotoSansThai-Regular.ttf"],
+  ].map(([family, weight, path]) => `
+    @font-face {
+      font-family: "${family}";
+      font-weight: ${weight};
+      src: url("${assetUrl(path)}") format("${path.endsWith(".otf") ? "opentype" : "truetype"}");
+    }`).join("\n");
+  style.textContent = faces + fallbackFaces;
   if (!style.parentNode) document.head.appendChild(style);
 
   applySidebarAssets();
@@ -211,7 +241,7 @@ function applySidebarAssets() {
   if (bottomBtn) {
     bottomBtn.style.setProperty("--sidebar-home-img", `url("${homeImg}")`);
     bottomBtn.style.setProperty("--sidebar-flag-img", `url("${flagImg}")`);
-    bottomBtn.style.backgroundSize = "100% 100%";
+    bottomBtn.style.setProperty("--sidebar-carrot-web-img", `url("${assetUrl("selfdrive/assets/icons/carrot_web.png")}")`);
   }
   const micBtn = document.getElementById("sidebar-mic");
   if (micBtn) {
@@ -400,12 +430,12 @@ function toggleOnroadSidebar() {
   app.classList.toggle("opui--onroad-sidebar-hidden", !onroadSidebarVisible);
 }
 
-function openSettings(panelId = "device") {
+function openSettings(panelId = "device", page = null) {
   currentPanel = panelId;
   setScreen("settings");
   opuiWs.watchI18n();
   renderNav();
-  loadCurrentPanel();
+  loadCurrentPanel({ page });
 }
 
 function iconCandidates(rel) {
@@ -649,12 +679,14 @@ async function bootstrap() {
 
 function handleState(st) {
   lastUiState = st;
+  // Native developer_ui/__init__.py:119 moves the right column to the left on RHD.
+  document.documentElement.dataset.rhd = st.is_rhd ? "1" : "0";
   carrotWebEnabled = !!st.carrot_web_enabled;
   setGlobalState(st);
   updateSidebarMetrics(st);
   updateSidebarMode(!!st.started, carrotWebEnabled);
   updateSidebarRecording(st);
-  updateSidebarEgpu(st);
+  updateSidebarEgpu(st, carrotWebEnabled);
   updateScreenSaverState(st);
   updateAlertSound(st);
 
@@ -811,7 +843,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 window.addEventListener("opui:open-settings", (ev) => {
-  openSettings(ev.detail?.panel || "device");
+  openSettings(ev.detail?.panel || "device", ev.detail?.page);
 });
 
 window.addEventListener("opui:language-changed", () => {
@@ -892,8 +924,20 @@ $("#btn-sidebar-bottom").addEventListener("click", async () => {
     setScreen("home");
     return;
   }
-  if (carrotWebEnabled && !lastStarted) {
-    window.open(`http://${location.hostname}:8088`, "_blank", "noopener,noreferrer");
+  // Native layouts/sidebar.py:171-176 gives CarrotWebEnabled priority over started.
+  if (carrotWebEnabled) {
+    // In-app Carrot Web dialog (native main.py:104 CarrotWebDialog). QR rendering
+    // needs a backend QR endpoint; expose the native LAN service links instead.
+    const host = /^[0-9a-zA-Z.:[\]-]+$/.test(location.hostname || "") ? location.hostname : "127.0.0.1";
+    const services = [[tr("Carrot Web"), 7000], [tr("WebUI"), 5080]];
+    const links = services.map(([label, port]) => {
+      const url = `http://${host}:${port}`;
+      return `<p><a href="${url}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)} — :${port}</a></p>`;
+    }).join("");
+    await showHtml({
+      title: tr("Carrot Web"),
+      html: `<p>${escapeHtml(tr("Open a Carrot Web service on this device:"))}</p>${links}`,
+    });
     return;
   }
   if (lastStarted) {
@@ -903,7 +947,7 @@ $("#btn-sidebar-bottom").addEventListener("click", async () => {
       const saved = tr("Route bookmarked");
       bottomBtn.title = saved;
       bottomBtn.setAttribute("aria-label", saved);
-      window.setTimeout(() => updateSidebarMode(true), 2000);
+      window.setTimeout(() => updateSidebarMode(true, carrotWebEnabled), 2000);
     }
   }
 });
@@ -917,7 +961,6 @@ document.getElementById("camera-wrap")?.addEventListener("click", (ev) => {
   toggleOnroadSidebar();
 });
 
-$("#home-exp-banner")?.addEventListener("click", () => openSettings("toggles"));
 
 bindExperimentalButton();
 bindCameraSwitcher();

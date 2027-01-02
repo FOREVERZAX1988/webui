@@ -11,8 +11,6 @@ let timeoutSec = 300;
 let enabled = false;
 let offroad = true;
 
-const IDLE_MS = 5000;
-
 function ensureOverlay() {
   if (overlay) return overlay;
   overlay = document.createElement("div");
@@ -20,10 +18,15 @@ function ensureOverlay() {
   overlay.className = "opui-screensaver";
   overlay.hidden = true;
   overlay.innerHTML = '<div class="opui-screensaver__logo">sunnypilot</div>';
-  overlay.addEventListener("pointerdown", () => {
+  const dismiss = () => {
+    if (!active) return;
     dismissed = true;
     hideScreenSaver();
-  });
+  };
+  overlay.addEventListener("pointerdown", dismiss);
+  overlay.addEventListener("mousedown", dismiss);
+  overlay.addEventListener("click", dismiss);
+  overlay.addEventListener("touchstart", dismiss);
   document.body.appendChild(overlay);
   return overlay;
 }
@@ -94,15 +97,14 @@ export function updateScreenSaverState(st) {
 }
 
 export function initScreenSaver() {
-  for (const ev of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"]) {
+  for (const ev of ["pointerdown", "pointermove", "mousedown", "keydown", "wheel", "touchstart"]) {
     window.addEventListener(ev, onUserActivity, { passive: true });
   }
   setInterval(() => {
     if (!enabled || !offroad || dismissed || active) return;
     const idleFor = Date.now() - lastActivity;
-    if (idleFor >= IDLE_MS) showScreenSaver();
-    if (active && idleFor >= timeoutSec * 1000) {
-      // Native turns display off after duration; keep overlay visible until user taps.
-    }
+    // Mirrors SP ScreenSaver: only activate after the configured timeout,
+    // never after a hardcoded 5s that would eat the first real click.
+    if (idleFor >= timeoutSec * 1000) showScreenSaver();
   }, 1000);
 }

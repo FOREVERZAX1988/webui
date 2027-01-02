@@ -315,7 +315,14 @@ def put_param(key: str, value: str, *, needs_cycle: bool = False,
     else:
       p.put(key, _coerce_write_value(ptype_enum, value), block=True)
 
-    if needs_cycle:
+    # Mirror native settings_ui.json needs_onroad_cycle even when the panel
+    # entry did not explicitly set needs_cycle, so onroad toggles take effect.
+    try:
+      from openpilot.sunnypilot.sunnylink.athena.params_guard import onroad_cycle_params
+      requires_cycle = needs_cycle or key in onroad_cycle_params()
+    except Exception:
+      requires_cycle = needs_cycle
+    if requires_cycle:
       p.put_bool("OnroadCycleRequested", True, block=True)
 
     if key in OVERLAY_PARAM_KEYS:

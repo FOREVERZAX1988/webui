@@ -1,6 +1,9 @@
 /** Steering torque arc — supports both mici TorqueBar and StarPilot ShowTorqueBar styles. */
 
 const TORQUE_ANGLE_SPAN = 12.7;
+// Native hud_renderer.py:58 TorqueBarZP(scale=3.0) for the stock mici bar;
+// native sunnypilot/onroad/torque_bar.py:208 SCALE = rect.height/240*(rect.width/gui_app.width)
+// = 1020/240 * 2100/2160 ≈ 4.1302 at 2160x1080 for StarPilotTorqueBar.
 const TORQUE_SCALE = 3.0;
 let filtered = 0;
 let alphaFiltered = 0;
@@ -119,14 +122,17 @@ function stopTorqueAnim() {
   lastTorqueTs = 0;
 }
 
-function paintTorque(st, devUi) {
+function paintArc(st, devUi, starPilot = false) {
   const canvas = document.getElementById("torque-bar-canvas");
   if (!canvas) return;
 
   const wrap = document.getElementById("camera-wrap");
-  const w = wrap?.clientWidth || canvas.clientWidth || 1860;
-  const roadH = wrap?.clientHeight || 680;
-  const canvasH = Math.round(60 * TORQUE_SCALE);
+  const w = wrap?.clientWidth || canvas.clientWidth || 2100;
+  const devBottom = devUi === 1 || devUi === 3;
+  const rectH = (wrap?.clientHeight || 1020) - (devBottom ? 60 : 0);
+  // Native torque_bar.py:208 SCALE = rect.height/240*(rect.width/gui_app.width).
+  const scale = starPilot ? (rectH / 240) * (w / 2160) : TORQUE_SCALE;
+  const canvasH = Math.round(60 * scale);
   const dpr = window.devicePixelRatio || 1;
   const pxW = Math.max(1, Math.round(w * dpr));
   const pxH = Math.max(1, Math.round(canvasH * dpr));
@@ -138,11 +144,13 @@ function paintTorque(st, devUi) {
     canvas.style.height = `${canvasH}px`;
   }
 
-  const engaged = st.ui_status === "engaged" || st.ui_status === "lat_only";
+  const engaged = starPilot
+    ? st.ui_status === "engaged"
+    : (st.ui_status === "engaged" || st.ui_status === "lat_only");
   const util = Math.abs(filtered);
-  const offset = lerp(22 * TORQUE_SCALE, 26 * TORQUE_SCALE, clamp((util - 0.5) / 0.5, 0, 1));
-  const thickness = lerp(14 * TORQUE_SCALE, 56 * TORQUE_SCALE, clamp((util - 0.5) / 0.5, 0, 1));
-  const capRadius = 7 * TORQUE_SCALE;
+  const offset = lerp(22 * scale, 26 * scale, clamp((util - 0.5) / 0.5, 0, 1));
+  const thickness = lerp(14 * scale, 56 * scale, clamp((util - 0.5) / 0.5, 0, 1));
+  const capRadius = 7 * scale;
 
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
@@ -150,9 +158,9 @@ function paintTorque(st, devUi) {
   ctx.clearRect(0, 0, w, canvasH);
 
   const cx = w / 2 + 8;
-  const radius = 1200 * TORQUE_SCALE;
-  const canvasTopInRoad = roadH - canvasH;
-  const cy = roadH + radius - offset - canvasTopInRoad;
+  const radius = 1200 * scale;
+  const canvasTopInRoad = rectH - canvasH;
+  const cy = rectH + radius - offset - canvasTopInRoad;
   const span = TORQUE_ANGLE_SPAN * alphaFiltered;
   const top = -90;
   const bgA0 = top - span / 2;
@@ -192,91 +200,19 @@ function paintTorque(st, devUi) {
   if (util < 0.5) {
     const dotY = canvasH - offset - thickness / 2;
     ctx.beginPath();
-    ctx.arc(cx, dotY, (10 / 2) * TORQUE_SCALE, 0, Math.PI * 2);
+    ctx.arc(cx, dotY, (10 / 2) * scale, 0, Math.PI * 2);
     ctx.fillStyle = rgba({ r: 182, g: 182, b: 182, a: 0.9 * alphaFiltered });
     ctx.fill();
   }
 }
 
-/** StarPilot-style torque bar: same arc geometry, different data source.
- * Uses lateral acceleration estimate for angle/curvature cars, same as big UI. */
+function paintTorque(st, devUi) {
+  paintArc(st, devUi, false);
+}
+
+/** Native sunnypilot/onroad/torque_bar.py:207-283. */
 function paintStarPilotTorque(st, devUi) {
-  const canvas = document.getElementById("torque-bar-canvas");
-  if (!canvas) return;
-
-  const wrap = document.getElementById("camera-wrap");
-  const w = wrap?.clientWidth || canvas.clientWidth || 1860;
-  const roadH = wrap?.clientHeight || 680;
-  const canvasH = Math.round(60 * TORQUE_SCALE);
-  const dpr = window.devicePixelRatio || 1;
-  const pxW = Math.max(1, Math.round(w * dpr));
-  const pxH = Math.max(1, Math.round(canvasH * dpr));
-
-  if (canvas.width !== pxW || canvas.height !== pxH) {
-    canvas.width = pxW;
-    canvas.height = pxH;
-    canvas.style.width = `${w}px`;
-    canvas.style.height = `${canvasH}px`;
-  }
-
-  const engaged = st.ui_status === "engaged" || st.ui_status === "lat_only";
-  const util = Math.abs(filtered);
-  const offset = lerp(22 * TORQUE_SCALE, 26 * TORQUE_SCALE, clamp((util - 0.5) / 0.5, 0, 1));
-  const thickness = lerp(14 * TORQUE_SCALE, 56 * TORQUE_SCALE, clamp((util - 0.5) / 0.5, 0, 1));
-  const capRadius = 7 * TORQUE_SCALE;
-
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, canvasH);
-
-  const cx = w / 2 + 8;
-  const radius = 1200 * TORQUE_SCALE;
-  const canvasTopInRoad = roadH - canvasH;
-  const cy = roadH + radius - offset - canvasTopInRoad;
-  const span = TORQUE_ANGLE_SPAN * alphaFiltered;
-  const top = -90;
-  const bgA0 = top - span / 2;
-  const bgA1 = top + span / 2;
-  const bgAlpha = lerp(0.25, 0.5, clamp((util - 0.5) / 0.5, 0, 1)) * alphaFiltered;
-  const midR = radius + thickness / 2;
-
-  const bgPts = arcBarPts(midR, thickness, bgA0, bgA1, capRadius).map(([x, y]) => [x + cx, y + cy]);
-  fillPoly(ctx, bgPts, rgba({ r: 255, g: 255, b: 255, a: engaged ? bgAlpha : 0.15 * alphaFiltered }));
-
-  const fillEnd = top + (span / 2) * filtered;
-  const hot = clamp((util - 0.75) * 4, 0, 1);
-  let start = blendColor(
-    { r: 255, g: 255, b: 255, a: 0.9 * alphaFiltered },
-    { r: 255, g: 200, b: 0, a: alphaFiltered },
-    hot,
-  );
-  let end = blendColor(
-    { r: 255, g: 255, b: 255, a: 0.9 * alphaFiltered },
-    { r: 255, g: 115, b: 0, a: alphaFiltered },
-    hot,
-  );
-  if (!engaged) {
-    start = end = { r: 255, g: 255, b: 255, a: 0.35 * alphaFiltered };
-  }
-
-  const slPts = arcBarPts(midR, thickness, top, fillEnd, capRadius).map(([x, y]) => [x + cx, y + cy]);
-  const minX = Math.min(...bgPts.map((p) => p[0]));
-  const maxX = Math.max(...bgPts.map((p) => p[0]));
-  const gradStart = filtered < 0 ? cx * 0.35 + minX * 0.65 : cx;
-  const gradEnd = filtered < 0 ? cx : cx * 0.35 + maxX * 0.65;
-  const grad = ctx.createLinearGradient(gradStart, 0, gradEnd, 0);
-  grad.addColorStop(0, rgba(start));
-  grad.addColorStop(1, rgba(end));
-  fillPoly(ctx, slPts, grad);
-
-  if (util < 0.5) {
-    const dotY = canvasH - offset - thickness / 2;
-    ctx.beginPath();
-    ctx.arc(cx, dotY, (10 / 2) * TORQUE_SCALE, 0, Math.PI * 2);
-    ctx.fillStyle = rgba({ r: 182, g: 182, b: 182, a: 0.9 * alphaFiltered });
-    ctx.fill();
-  }
+  paintArc(st, devUi, true);
 }
 
 function torqueTick(now) {
@@ -326,7 +262,10 @@ function torqueTick(now) {
 
   filtered += (target - filtered) * k;
   const engaged = st.ui_status === "engaged" || st.ui_status === "lat_only";
-  const alphaTarget = engaged ? 1 : 0.35;
+  // Native torque_bar.py:216: alpha filter target is lateral_ui_active or OVERRIDE.
+  const alphaTarget = torqueMode === "starpilot"
+    ? ((st.ui_status === "engaged" || st.ui_status === "override") ? 1 : 0)
+    : (engaged ? 1 : 0.35);
   alphaFiltered += (alphaTarget - alphaFiltered) * k;
 
   if (torqueMode === "starpilot") {
